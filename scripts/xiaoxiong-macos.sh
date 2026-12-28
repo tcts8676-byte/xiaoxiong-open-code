@@ -30,7 +30,7 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
-cp "$CARGO_TARGET_DIR/$profile/opencode-desktop" "$app/Contents/MacOS/$name"
+cp "$CARGO_TARGET_DIR/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile/opencode-desktop" "$app/Contents/MacOS/$name"
 cp xiao/public.pem xiao/update.sh "$app/Contents/Resources/"
 cp "$cli/opencode-cli" "$cli/opencode-cli.version" "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<EOF

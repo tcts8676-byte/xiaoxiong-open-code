@@ -4,6 +4,10 @@ on:
     - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
+      intel:
+        type: boolean
+        description: Cross-compile on Intel when Apple Silicon runners are unavailable
+        default: false
       rebuild:
         type: boolean
         description: Publish another Xiao build of the current upstream version
@@ -46,7 +50,7 @@ jobs:
   mac:
     needs: plan
     if: needs.plan.outputs.tag != ''
-    runs-on: macos-26
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v7.0.1

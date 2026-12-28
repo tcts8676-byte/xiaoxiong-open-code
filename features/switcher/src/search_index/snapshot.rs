@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
 use super::built::{Row, Snapshot};
-use super::{SessionSearchHost, session_version};
+use super::session_version;
+use crate::SwitcherHost;
 
 /// The newest `limit` roots, for an empty query while a large list's index builds: one pass
 /// over the sessions (about 1 ms at 100,000), kept for the frames after it.
-pub(super) fn recent_sessions(host: &dyn SessionSearchHost, archived: bool, limit: usize) -> Vec<(i32, i64, Box<str>)> {
+pub(super) fn recent_sessions(host: &dyn SwitcherHost, archived: bool, limit: usize) -> Vec<(i32, i64, Box<str>)> {
     if limit == 0 {
         return Vec::new();
     }
@@ -41,7 +42,7 @@ pub(super) fn recent_sessions(host: &dyn SessionSearchHost, archived: bool, limi
 }
 
 /// The roots as the worker needs them. About 2-3 ms at 100,000 roots, once per build.
-pub(super) fn session_snapshot(host: &dyn SessionSearchHost) -> Snapshot {
+pub(super) fn session_snapshot(host: &dyn SwitcherHost) -> Snapshot {
     const PROJECT_INDEX_THRESHOLD: usize = 8;
     let mut labels: FxHashMap<(&str, &str), (String, u32)> = FxHashMap::default();
     let mut projects: Vec<Box<str>> = Vec::new();
@@ -54,8 +55,7 @@ pub(super) fn session_snapshot(host: &dyn SessionSearchHost) -> Snapshot {
     let mut rows = Vec::with_capacity(root_count);
     for s in host.sessions().iter().filter(|s| s.parent.is_none()) {
         let (label, project) = labels.entry((s.project.as_str(), s.directory.as_str())).or_insert_with(|| {
-            let proj = host.project_for_session(s);
-            let project = proj.map_or(u32::MAX, |p| {
+            let project = host.project_for_session(s).map_or(u32::MAX, |p| {
                 if let Some(idx) = &mut project_idx {
                     if let Some(&i) = idx.get(p.id.as_str()) {
                         return i;
@@ -79,7 +79,7 @@ pub(super) fn session_snapshot(host: &dyn SessionSearchHost) -> Snapshot {
                     i
                 }
             });
-            (crate::project_or_dir(proj, &s.directory), project)
+            (crate::project_label(host, s), project)
         });
         let title = opencode_ui::style::single_line_title(&s.title, opencode_i18n::t!("rune.session.untitled"));
         let Some(id_end) = id_data.len().checked_add(s.id.len()).and_then(|n| u32::try_from(n).ok()) else {

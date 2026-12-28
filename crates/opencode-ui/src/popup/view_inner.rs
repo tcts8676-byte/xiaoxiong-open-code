@@ -1,8 +1,6 @@
 //! Non-generic geometry, placement, row-building, and surface assembly helpers outlined from
 //! [`super`].
 
-use std::borrow::Cow;
-
 use crate::palette::Pal;
 use crate::popover::{self, MENU, Opt};
 use crate::virtual_key::{format_index_key, with_prefixed_key};
@@ -107,8 +105,8 @@ pub(super) fn collect_layout_geometry(
     }
 }
 
-pub(super) struct AnchorPlacement<'a> {
-    pub(super) anchor: &'a str,
+pub(super) struct AnchorPlacement {
+    pub(super) anchor: String,
     pub(super) point: Option<El>,
     pub(super) align: Align,
     pub(super) side: Side,
@@ -117,11 +115,11 @@ pub(super) struct AnchorPlacement<'a> {
 }
 
 #[inline(never)]
-pub(super) fn resolve_anchor_placement<'a>(
-    anchor: &'a PopupAnchor,
+pub(super) fn resolve_anchor_placement(
+    anchor: &PopupAnchor,
     menu: &Menu,
     over_modal: bool,
-) -> AnchorPlacement<'a> {
+) -> AnchorPlacement {
     // Desktop's context menu is not modal (Kobalte `ContextMenu`: `body` keeps `pointer-events: auto`), so
     // what the pointer rests on beside it stays hovered: a tab keeps its close button under its own menu.
     let hover_passes =
@@ -129,9 +127,9 @@ pub(super) fn resolve_anchor_placement<'a>(
     // The pointer's spot is physical, so it stays unmirrored in a right-to-left window.
     let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
     let (anchor_key, point, align, side) = match anchor {
-        PopupAnchor::Key(key) => (key.as_str(), None, menu.align, menu.side),
+        PopupAnchor::Key(key) => (key.clone(), None, menu.align, menu.side),
         &PopupAnchor::Point(x, y) if menu.pointer_trigger => (
-            "popup-point",
+            "popup-point".to_owned(),
             Some(
                 el().key("popup-point")
                     .absolute(x, y)
@@ -147,7 +145,7 @@ pub(super) fn resolve_anchor_placement<'a>(
         &PopupAnchor::Point(x, y) => {
             let side = if rtl { Side::Left } else { Side::Right };
             (
-                "popup-point",
+                "popup-point".to_owned(),
                 Some(
                     el().key("popup-point")
                         .absolute(x, y + 2.0)
@@ -212,12 +210,12 @@ pub(super) fn wrap_modal_portal(modal: El) -> Vec<El> {
 }
 
 #[inline(never)]
-pub(super) fn menu_name(level: usize, root: &'static str, sub: &'static str) -> Cow<'static, str> {
+pub(super) fn menu_name(level: usize, root: &str, sub: &str) -> String {
     // The first submenu keeps its keys; deeper ones number theirs.
     match level {
-        0 => Cow::Borrowed(root),
-        1 => Cow::Borrowed(sub),
-        _ => Cow::Owned(format!("{sub}-{level}")),
+        0 => root.to_owned(),
+        1 => sub.to_owned(),
+        _ => format!("{sub}-{level}"),
     }
 }
 
@@ -301,7 +299,7 @@ fn build_item_opt(
     // A status word sits at the words' end, before the check (`settings-server-switcher-status`).
     let o = match &i.note {
         Some(note) => o.after(el().grow(1.0)).after(
-            text(note.as_str())
+            text(note.clone())
                 .font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04))
                 .color(p.faint),
         ),
@@ -358,7 +356,7 @@ fn build_group_label(p: &Pal, title: &str, n: usize) -> El {
         .pr(MENU.pad_r)
         .center_y()
         .child(
-            text(title)
+            text(title.to_owned())
                 .font(GROUP)
                 .color(p.faint)
                 .shrink()
@@ -384,7 +382,7 @@ fn build_sub_opt(p: &Pal, sub: &Sub, is_lit: bool) -> Opt {
         );
     let o = match &sub.note {
         Some(note) => o.after(el().grow(1.0)).after(
-            text(note.as_str())
+            text(note.clone())
                 .font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04))
                 .color(p.muted),
         ),
@@ -459,7 +457,6 @@ pub(super) struct BuildParams {
     pub(super) open: Option<usize>,
     pub(super) level: usize,
     pub(super) has_search: bool,
-    pub(super) keeps_focus: bool,
     pub(super) at_point: bool,
     pub(super) max_width: Option<f32>,
     pub(super) search_el: Option<El>,
@@ -494,7 +491,7 @@ pub(super) fn build_inner(p: &Pal, menu: &Menu, params: BuildParams, hooks: &Bui
         match entry {
             Entry::Item(i) if i.detail => {
                 list.other(
-                    with_prefixed_key("popup-item-", &i.id, |k| detail_row(p, item_look, k, i)),
+                    detail_row(p, item_look, &row_key(&i.id), i),
                     item_look.row_h_for_pointer(),
                 );
             }
@@ -520,7 +517,7 @@ pub(super) fn build_inner(p: &Pal, menu: &Menu, params: BuildParams, hooks: &Bui
                     project_badge,
                 );
                 let row = (hooks.item_row)(item_look, o, n);
-                list.row(if !i.enabled { row } else if params.keeps_focus { row.preserve_focus_on_press(true) } else { takes_focus(row) });
+                list.row(if i.enabled { takes_focus(row) } else { row });
             }
             Entry::Separator => {
                 let (line, h) = build_separator(p, menu.card, n);
@@ -533,7 +530,7 @@ pub(super) fn build_inner(p: &Pal, menu: &Menu, params: BuildParams, hooks: &Bui
                         || (params.active.is_none() && params.open == Some(n)));
                 let o = build_sub_opt(p, sub, is_lit);
                 let row = (hooks.sub_row)(menu.sub_look(), o, n);
-                list.row(if !sub.enabled { row } else if params.keeps_focus { row.preserve_focus_on_press(true) } else { takes_focus(row) });
+                list.row(if sub.enabled { takes_focus(row) } else { row });
             }
         }
     }

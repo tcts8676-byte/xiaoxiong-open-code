@@ -134,13 +134,8 @@ pub(super) fn prepare_reload(origin: &Origin, manifest: &Manifest) -> Result<hot
 
 /// Transitions `Life::Loading` plugin `i` into `Life::Errored` when its `.psbcpack` or
 /// `psychoscript` chunk load fails (without constructing an empty VM in `main.wasm`).
-fn fail_pack_load(app: &mut App, i: usize, err: String, notify: bool) {
-    let event = LifeEvent::StartFailed(None, err);
-    if notify {
-        drive(app, i, event);
-    } else {
-        super::lifecycle::drive_quiet(app, i, event);
-    }
+fn fail_pack_load(app: &mut App, i: usize, err: String) {
+    drive(app, i, LifeEvent::StartFailed(None, err));
 }
 
 /// Re-checks every `Life::Loading` plugin once the lazy `psychoscript` Wasm chunk finishes loading.
@@ -195,7 +190,7 @@ pub(super) fn on_engine_failed(app: &mut App, err: &str, stale: bool, show_toast
             app.plugins.clear_model_badges(id, None);
             super::dormant::doze(app, i, record, false);
         } else {
-            fail_pack_load(app, i, err.to_owned(), false);
+            fail_pack_load(app, i, err.to_owned());
         }
     }
     if show_toast {
@@ -241,7 +236,7 @@ pub(super) fn on_async_ready(
         super::poll_state::mark_dirty(app);
     } else if let Some(err) = pack_err {
         cancel_loading(app, id, &format!("plugin failed to load: {err}"));
-        fail_pack_load(app, i, err, true);
+        fail_pack_load(app, i, err);
     } else {
         let waiting_store =
             !app.plugins.list[i].manifest.stores.is_empty() && !stores::answers_for(&app.plugins.store_key(id));

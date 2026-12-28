@@ -1,5 +1,6 @@
 //! Per-entry virtualized band plan and interned `gap_prefix` LRU caches for `tools::diff_cache`.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::super::diff::DiffEntry;
@@ -28,15 +29,17 @@ impl CachedPlan {
 
 #[derive(Default)]
 pub(super) struct CachedPlans {
-    entries: Vec<CachedPlan>,
-    gap_prefixes: Vec<Rc<str>>,
+    entries: VecDeque<CachedPlan>,
+    gap_prefixes: VecDeque<Rc<str>>,
 }
 
 #[inline]
-fn promote_mru<T>(items: &mut Vec<T>, pos: usize) {
-    if pos + 1 < items.len() {
-        let item = items.remove(pos);
-        items.push(item);
+fn promote_mru<T>(items: &mut VecDeque<T>, pos: usize) {
+    let len = items.len();
+    if pos + 1 < len
+        && let Some(item) = items.remove(pos)
+    {
+        items.push_back(item);
     }
 }
 
@@ -85,7 +88,7 @@ impl CachedPlans {
             })
             .and_then(|pos| {
                 promote_mru(&mut self.entries, pos);
-                self.entries.last().map(|p| Rc::clone(&p.entries))
+                self.entries.back().map(|p| Rc::clone(&p.entries))
             });
         let prefix = self
             .gap_prefixes
@@ -93,7 +96,7 @@ impl CachedPlans {
             .rposition(|p| p.as_ref() == gap_prefix)
             .and_then(|pos| {
                 promote_mru(&mut self.gap_prefixes, pos);
-                self.gap_prefixes.last().map(Rc::clone)
+                self.gap_prefixes.back().map(Rc::clone)
             });
         (entries, prefix)
     }
@@ -111,14 +114,14 @@ impl CachedPlans {
             <= DIFF_PREP_MAX_BYTES
         {
             while self.gap_prefixes.len() >= DIFF_GAP_PREFIX_CAP {
-                self.gap_prefixes.remove(0);
+                self.gap_prefixes.pop_front();
             }
             if self.gap_prefixes.len() == self.gap_prefixes.capacity() {
                 self.gap_prefixes.reserve_exact(1);
             }
-            self.gap_prefixes.push(prefix);
+            self.gap_prefixes.push_back(prefix);
             if base.saturating_add(self.retained_bytes()) > DIFF_PREP_MAX_BYTES {
-                self.gap_prefixes.pop();
+                self.gap_prefixes.pop_back();
                 if self.gap_prefixes.is_empty() {
                     self.gap_prefixes.shrink_to_fit();
                 }
@@ -157,19 +160,19 @@ impl CachedPlans {
                         .saturating_add(plan_bytes)
                         > DIFF_PREP_MAX_BYTES)
             {
-                self.entries.remove(0);
+                self.entries.pop_front();
             }
             if self.entries.len() == self.entries.capacity() {
                 self.entries.reserve_exact(1);
             }
-            self.entries.push(CachedPlan {
+            self.entries.push_back(CachedPlan {
                 key,
                 weights: CachedWeights::from_borrowed(weights),
                 expanded,
                 entries,
             });
             if base.saturating_add(self.retained_bytes()) > DIFF_PREP_MAX_BYTES {
-                self.entries.pop();
+                self.entries.pop_back();
                 if self.entries.is_empty() {
                     self.entries.shrink_to_fit();
                 }

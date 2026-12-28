@@ -153,6 +153,10 @@ impl PanelsHost for App {
         crate::plugin_host::ui::panels::needs_drag_bucket_commits(self, pane)
     }
 
+    fn dock_placement(&self) -> DockPlacement {
+        self.settings.terminal_placement
+    }
+
     fn shared_side_panel(&self) -> bool {
         self.settings.shared_side_panel
     }
@@ -217,6 +221,14 @@ impl PanelsHost for App {
 
     fn blur_panel_fields(&mut self) {
         crate::plugin_host::blur_fields(self);
+    }
+
+    fn resolve_closed_icon(&self, key: &str, name: Option<&str>) -> rune::IconSource {
+        let Some(name) = name else {
+            return opencode_feature_panels::icon_by_name(None).into();
+        };
+        let plugin = key.split_once(':').map_or("", |(p, _)| p);
+        crate::plugin_host::icons::resolve(plugin, name)
     }
 
     fn plugin_surfaces_version(&self) -> u64 {
@@ -405,7 +417,7 @@ impl App {
     }
 
     pub fn dock_placement(&self) -> DockPlacement {
-        self.settings.terminal_placement
+        PanelsHost::dock_placement(self)
     }
     pub fn show_pane_tab<R>(&mut self, tx: &mut Tx, show: impl FnOnce(&mut Self) -> R) -> R {
         show_pane_tab(self, tx, show)

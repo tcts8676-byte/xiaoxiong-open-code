@@ -346,17 +346,17 @@ struct ImageTileWire {
     retain: Option<std::sync::Arc<()>>,
 }
 
-pub(super) struct GalleryArgs<'a> {
-    pub(super) session: &'a str,
-    pub(super) gallery_key: &'a str,
-    pub(super) scope: &'a str,
-    pub(super) paths: &'a [String],
-    pub(super) mentioned: &'a [String],
-    pub(super) folders: &'a HashMap<String, String>,
-    pub(super) cfg: &'a Config,
-    pub(super) width: f32,
-    pub(super) show_toggle: bool,
-    pub(super) origin: Origin<&'a str>,
+struct GalleryArgs<'a> {
+    session: &'a str,
+    gallery_key: &'a str,
+    scope: &'a str,
+    paths: &'a [String],
+    mentioned: &'a [String],
+    folders: &'a HashMap<String, String>,
+    cfg: &'a Config,
+    width: f32,
+    show_toggle: bool,
+    origin: Origin<&'a str>,
 }
 
 struct ClipCall<'a> {
@@ -369,14 +369,14 @@ struct ClipCall<'a> {
     lookup: bool,
 }
 
-pub(super) struct ReplyMdArgs<'a> {
-    pub(super) session: &'a str,
-    pub(super) row_key: &'a str,
-    pub(super) src: &'a str,
-    pub(super) cfg: &'a Config,
-    pub(super) skip: &'a [String],
-    pub(super) message: Option<&'a str>,
-    pub(super) width: f32,
+struct ReplyMdArgs<'a> {
+    session: &'a str,
+    row_key: &'a str,
+    src: &'a str,
+    cfg: &'a Config,
+    skip: &'a [String],
+    message: Option<&'a str>,
+    width: f32,
 }
 
 mod ops {
@@ -571,16 +571,7 @@ pub(crate) fn render_gallery<S: TimelineHost>(
     mentioned: &[String], folders: &HashMap<String, String>, cfg: &Config, width: f32,
     show_toggle: bool, origin: Origin<&str>,
 ) -> Option<El> {
-    let args = GalleryArgs { session, gallery_key, scope, paths, mentioned, folders, cfg, width, show_toggle, origin };
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-    { render_gallery_inner(s, p, args) }
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    { super::split_bridge::render_gallery(s, p, args) }
-}
-
-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-pub(super) fn render_gallery_impl<S: TimelineHost>(s: &S, p: &Pal, args: GalleryArgs<'_>) -> Option<El> {
-    render_gallery_inner(s, p, args)
+    render_gallery_inner(s, p, GalleryArgs { session, gallery_key, scope, paths, mentioned, folders, cfg, width, show_toggle, origin })
 }
 
 #[inline(never)]
@@ -661,18 +652,7 @@ pub(crate) fn reply_markdown<S: TimelineHost>(
     skip: &[String], message: Option<&str>, width: f32,
     render_slice: impl Fn(Range<usize>, &str) -> El,
 ) -> Option<El> {
-    let args = ReplyMdArgs { session, row_key, src, cfg, skip, message, width };
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-    { reply_markdown_inner(s, p, args, &render_slice) }
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    { super::split_bridge::reply_markdown(s, p, args, &render_slice) }
-}
-
-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-pub(super) fn reply_markdown_impl<S: TimelineHost>(
-    s: &S, p: &Pal, args: ReplyMdArgs<'_>, render_slice: &dyn Fn(Range<usize>, &str) -> El,
-) -> Option<El> {
-    reply_markdown_inner(s, p, args, render_slice)
+    reply_markdown_inner(s, p, ReplyMdArgs { session, row_key, src, cfg, skip, message, width }, &render_slice)
 }
 
 #[inline(never)]
@@ -695,16 +675,6 @@ fn turn_gallery_inner(
 /// (`TurnMediaGallery`, `packages/session-ui/src/media/turn-gallery.tsx`).
 #[inline]
 pub(crate) fn turn_gallery<S: TimelineHost>(
-    s: &S, p: &Pal, session: &str, media: &TurnMediaFiles, cfg: &Config, width: f32,
-) -> Option<El> {
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-    { turn_gallery_inner(s, p, session, media, cfg, width) }
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    { super::split_bridge::turn_gallery(s, p, session, media, cfg, width) }
-}
-
-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-pub(super) fn turn_gallery_impl<S: TimelineHost>(
     s: &S, p: &Pal, session: &str, media: &TurnMediaFiles, cfg: &Config, width: f32,
 ) -> Option<El> {
     turn_gallery_inner(s, p, session, media, cfg, width)

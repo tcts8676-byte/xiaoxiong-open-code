@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -196,7 +197,7 @@ struct StripCacheEntry {
 }
 
 thread_local! {
-    static STRIP_CACHE: RefCell<Vec<StripCacheEntry>> = const { RefCell::new(Vec::new()) };
+    static STRIP_CACHE: RefCell<VecDeque<StripCacheEntry>> = const { RefCell::new(VecDeque::new()) };
 }
 
 pub(super) struct LookupHit {
@@ -405,10 +406,10 @@ pub(super) fn store(
             e.memo = if e.data.is_some() { memo } else { None };
         } else {
             if entries.len() >= CAP {
-                entries.remove(0);
+                entries.pop_front();
             }
             let stored_data = data.map(Rc::clone);
-            entries.push(StripCacheEntry {
+            entries.push_back(StripCacheEntry {
                 tabs_cell,
                 key: key.to_owned(),
                 tabs_ver,

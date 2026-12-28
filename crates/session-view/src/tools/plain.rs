@@ -250,28 +250,11 @@ pub fn urls(text: &str) -> Vec<Range<usize>> {
 /// browser (`linked-text-link`: an underline at 40% of the text's colour, the base text colour
 /// and a full underline under the pointer). The pointer keeps the arrow over them: official's is
 /// a plain `<a>`, and `packages/ui/src/styles/base.css:84` gives every `a` `cursor: default`.
-#[inline]
 pub fn linked<S: TimelineHost>(p: &Pal, body: &str, font: rune::TextStyle, ink: rune::Color) -> El {
-    let (t, has_links) = linked_face(p, body, font, ink);
-    if !has_links {
-        return t;
-    }
-    t
-        .on_link(|s: &mut S, url: &str, tx: &mut Tx| {
-            tx.instant();
-            s.open_link(url, tx);
-        })
-        .on_link_secondary(|s: &mut S, url: &str, press, tx: &mut Tx| {
-            let _ = s.reply_link_menu(url, press, tx);
-        })
-}
-
-#[inline(never)]
-fn linked_face(p: &Pal, body: &str, font: rune::TextStyle, ink: rune::Color) -> (El, bool) {
     let ranges = urls(body);
-    let mut t = text(body).font(font).color(ink).wrap_anywhere();
+    let mut t = text(body.to_owned()).font(font).color(ink).wrap_anywhere();
     if ranges.is_empty() {
-        return (t, false);
+        return t;
     }
     let spans: Vec<Span> = ranges.iter().map(|r| Span::new(r.start, r.end).underline(ink.alpha(0.4))).collect();
     t = t.spans(spans);
@@ -279,7 +262,14 @@ fn linked_face(p: &Pal, body: &str, font: rune::TextStyle, ink: rune::Color) -> 
         let url = &body[r.clone()];
         t = t.link(Link::new(r.clone(), url).hover(LinkPaint::new().color(p.text).underline(p.text)).help(url));
     }
-    (t.link_cursor(rune::Cursor::Default), true)
+    t.link_cursor(rune::Cursor::Default)
+        .on_link(|s: &mut S, url: &str, tx: &mut Tx| {
+            tx.instant();
+            s.open_link(url, tx);
+        })
+        .on_link_secondary(|s: &mut S, url: &str, press, tx: &mut Tx| {
+            let _ = s.reply_link_menu(url, press, tx);
+        })
 }
 
 pub(crate) fn forget_viewable_sessions(session_ids: &[String]) {

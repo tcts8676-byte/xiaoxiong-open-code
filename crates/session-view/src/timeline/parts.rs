@@ -60,18 +60,12 @@ pub(super) fn prompts_join_prose(a: &model::ProseText, b: &InboxItem) -> bool {
 /// A button in a prompt's hover footer (`IconButton` small ghost-muted, `icon-button.css`): 20 pt
 /// with 4 pt corners and the overlay's hover and press fills, as a reply's Copy. The caller adds
 /// the glyph and the press.
-#[inline]
-pub fn user_action_button(p: &Pal, key: impl AsRef<str>, label: &str) -> El {
-    user_action_button_inner(p, key.as_ref(), label)
-}
-
-#[inline(never)]
-fn user_action_button_inner(p: &Pal, key: &str, label: &str) -> El {
+pub fn user_action_button(p: &Pal, key: String, label: &str) -> El {
     row()
         .key(key)
         .role("button")
-        .label(label)
-        .help(label)
+        .label(label.to_owned())
+        .help(label.to_owned())
         .help_above()
         .size(COPY, COPY)
         .center()
@@ -83,12 +77,13 @@ fn user_action_button_inner(p: &Pal, key: &str, label: &str) -> El {
 
 enum CopyPromptSource {
     Transcript { session: String, id: String },
-    Inline { id: String, body: String },
+    Inline(String),
 }
 
 /// A prompt's Copy in its hover footer, resolving live transcript messages lazily on press so
 /// multi-MB prompts do not retain a duplicate heap copy inside the button closure.
 fn copy_prompt_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, body: &str, turn: Option<usize>) -> El {
+    let copy_key = copy_key(id);
     let in_transcript = !session.is_empty()
         && s.with_transcript(session, |t| {
             matches!(t.hot_index_of(id).and_then(|i| t.messages.get(i)), Some(Message::User { .. }))
@@ -96,35 +91,37 @@ fn copy_prompt_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, 
     let source = if in_transcript {
         CopyPromptSource::Transcript { session: session.to_owned(), id: id.to_owned() }
     } else {
-        CopyPromptSource::Inline { id: id.to_owned(), body: body.to_owned() }
+        CopyPromptSource::Inline(body.to_owned())
     };
-    let glyph = with_prefixed_key("copy-u-", id, |k| crate::copied::glyph(s, k, COPY_GLYPH, p.icon_muted));
+    let glyph = crate::copied::glyph(s, &copy_key, COPY_GLYPH, p.icon_muted);
     let base = opencode_i18n::t!("ui.message.copyMessage");
-    let button = with_prefixed_key("copy-", id, |k| user_action_button(p, k, base));
+    let button = user_action_button(p, format!("copy-{id}"), base);
     let button = match turn {
         Some(n) => button.label(format!("{base} ({n})")),
         None => button,
     };
     button
         .on_press(move |s: &mut S, tx: &mut Tx| {
-            let (id, text) = match &source {
-                CopyPromptSource::Transcript { session, id } => (
-                    id.as_str(),
-                    s.with_transcript(session, |t| {
+            let text = match &source {
+                CopyPromptSource::Transcript { session, id } => s
+                    .with_transcript(session, |t| {
                         let i = t.hot_index_of(id)?;
                         let Message::User { text, .. } = t.messages.get(i)? else { return None };
                         Some(text.as_cow().into_owned())
                     })
                     .flatten(),
-                ),
-                CopyPromptSource::Inline { id, body } => (id.as_str(), Some(body.clone())),
+                CopyPromptSource::Inline(copied) => Some(copied.clone()),
             };
             if let Some(copied) = text {
                 tx.copy(copied);
-                with_prefixed_key("copy-u-", id, |k| crate::copied::mark_copied_str(s, k, tx));
+                crate::copied::mark_copied(s, copy_key.clone(), tx);
             }
         })
         .child(glyph)
+}
+
+fn copy_key(id: &str) -> String {
+    format!("copy-u-{id}")
 }
 
 fn resolve_fold_scan<S: TimelineHost>(
@@ -185,7 +182,8 @@ fn build_plain_bubble_words(
     } else {
         Vec::new()
     };
-    let mut words = with_prefixed_key("text-", id, |k| text(shown.as_str()).key(k))
+    let mut words = text(shown.clone())
+        .key(format!("text-{id}"))
         .font(crate::style::bubble_font(p.dark))
         .color(ink)
         .wrap_anywhere()
@@ -295,11 +293,10 @@ mod ops {
         fn fold_user_messages(&self) -> bool;
         fn resolve_fold_scan(&self, session: &str, fold: Fold, body: &str, scan: UserMarkdownScan) -> Fold;
         fn resolve_fold(&self, session: &str, fold: Fold, shown: &str) -> Fold;
-        fn block_viewport(&self, session: &str, live: bool) -> f32;
+        fn block_viewport(&self, session: &str) -> f32;
         fn view_scanned(&self, p: &Pal, a: MdBubbleArgs<'_>) -> El;
         fn large_user_words(&self, p: &Pal, id: &str, body: &str, pending: bool, ink: Color, find: (u64, Vec<TextHighlight>)) -> El;
         fn bubble_badges(&self, p: &Pal, id: &str, body: &str, ink: Color) -> BubbleBadges;
-        fn plain_url_badges(&self, display: &str, body: &str, ink: Color) -> BubbleBadges;
         fn find_row_version(&self, key: &str) -> u64;
         fn find_text_highlights(&self, p: &Pal, key: &str) -> Vec<TextHighlight>;
         fn attach_link_handlers(&self, words: El, session: &str, id: &str) -> El;
@@ -333,7 +330,7 @@ mod ops {
         fn fold_user_messages(&self) -> bool { <S as TimelineHost>::fold_user_messages(self) }
         fn resolve_fold_scan(&self, session: &str, fold: Fold, body: &str, scan: UserMarkdownScan) -> Fold { resolve_fold_scan(self, session, fold, body, scan) }
         fn resolve_fold(&self, session: &str, fold: Fold, shown: &str) -> Fold { resolve_fold(self, session, fold, shown) }
-        fn block_viewport(&self, session: &str, live: bool) -> f32 { crate::user_markdown::block_viewport(self, session, live) }
+        fn block_viewport(&self, session: &str) -> f32 { crate::user_markdown::block_viewport(self, session) }
         fn view_scanned(&self, p: &Pal, a: MdBubbleArgs<'_>) -> El {
             crate::user_markdown::view_scanned::<S>(self, p, a.session, a.id, a.body, a.pending, a.ink, a.wrap_w, a.scan, a.find_limit)
         }
@@ -341,7 +338,6 @@ mod ops {
             super::super::user_large::view::<S>(p, id, body, pending, ink, find)
         }
         fn bubble_badges(&self, p: &Pal, id: &str, body: &str, ink: Color) -> BubbleBadges { crate::user_parts::bubble_badges(self, p, id, body, ink) }
-        fn plain_url_badges(&self, display: &str, body: &str, ink: Color) -> BubbleBadges { crate::user_parts::plain_url_badges(display, body, ink, <S as TimelineHost>::reply_link_help) }
         fn find_row_version(&self, key: &str) -> u64 { <S as TimelineHost>::find_row_version(self, key) }
         fn find_text_highlights(&self, p: &Pal, key: &str) -> Vec<TextHighlight> { <S as TimelineHost>::find_text_highlights(self, p, key) }
         fn attach_link_handlers(&self, words: El, session: &str, id: &str) -> El {
@@ -411,7 +407,7 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
     let default_fold = || if fold.viewport != 0.0 { fold } else { Fold { viewport: crate::fold::default_viewport() } };
     let (words, plain_shown, fold) = if scan.is_active() {
         let resolved_fold = if truncated { default_fold() } else { s.resolve_fold_scan(session, fold, body, scan) };
-        let md_vp = if scan.needs_block_width() { s.block_viewport(session, scan.has_pipe()) } else { resolved_fold.viewport };
+        let md_vp = if scan.needs_block_width() { s.block_viewport(session) } else { resolved_fold.viewport };
         let wrap_w = crate::fold::text_width(md_vp, quotes_beside);
         let md = s.view_scanned(p, MdBubbleArgs { session, id, body: display, pending, ink, wrap_w, scan, find_limit: truncated.then_some(display.len()) });
         (md, None, resolved_fold)
@@ -424,11 +420,7 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
         (s.large_user_words(p, id, body, pending, ink, find), None, default_fold())
     } else {
         let parts = if crate::user_markdown::skips_bubble_badges(body.len(), false) {
-            if truncated {
-                s.plain_url_badges(display, body, ink)
-            } else {
-                (display.to_owned(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
-            }
+            (display.to_owned(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
         } else {
             s.bubble_badges(p, id, display, ink)
         };
@@ -502,7 +494,7 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
 /// The hover group a run of prompts shares with the footer under its last bubble (`end`), which
 /// hangs outside the bubble's row.
 fn prompt_hover(end: &str) -> String {
-    ["prompt-hover:", end].concat()
+    format!("prompt-hover:{end}")
 }
 
 /// The last bubble shares its footer with the run. A separate prompt immediately after
@@ -523,7 +515,7 @@ pub(super) fn footer_stamp<S: TimelineHost>(s: &S, t: &Transcript, id: &str) -> 
     (
         sent_label(id, s.now_minute_ms()),
         prompt_run(t, id),
-        with_prefixed_key("copy-u-", id, |k| crate::copied::is_copied(s, k)),
+        crate::copied::is_copied(s, &copy_key(id)),
         s.user_actions_version(&t.session, id),
         s.user_menu_open_on(id),
     )
@@ -672,7 +664,7 @@ pub fn reply_hover(
 
 /// The hover group of a finished turn whose reply is message `id`.
 pub fn settled_hover(id: &str) -> String {
-    [REPLY_HOVER, "-", id].concat()
+    format!("{REPLY_HOVER}-{id}")
 }
 
 /// The message index of the latest turn that has a finished reply to copy

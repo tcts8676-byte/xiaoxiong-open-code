@@ -342,10 +342,14 @@ fn unlock_objects(
     if dismissed {
         return UnlockOutcome::Denied;
     }
-    if let Some((sig, items)) = result.as_array()
+    if let Value::Array(sig, items) = result.into_unwrapped()
         && sig.as_str() == "o"
     {
-        unlocked_now.extend(items.iter().filter_map(Value::as_object_path).cloned());
+        for item in items {
+            if let Ok(path) = ObjectPath::try_from(item) {
+                unlocked_now.push(path);
+            }
+        }
     }
     UnlockOutcome::Unlocked(unlocked_now)
 }

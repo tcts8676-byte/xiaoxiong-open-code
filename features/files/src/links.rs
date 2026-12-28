@@ -178,30 +178,15 @@ pub enum ReplyFileClick {
 }
 
 /// Follows `href` clicked in the open session's timeline (a reply, a note, a card), opening a
-/// file link in the side panel (the link menu's Open file).
+/// file link in the side panel (the link menu's Open file, a built-in plugin's link).
 pub fn open_reply_link(host: &mut dyn FilesHost, href: &str, tx: &mut Tx) {
-    open_reply_link_from(host, href, crate::ops::OpenOrigin::Timeline, tx);
-}
-
-/// Follows `href` from `origin`, opening a file link in the side panel.
-pub fn open_reply_link_from(host: &mut dyn FilesHost, href: &str, origin: crate::ops::OpenOrigin, tx: &mut Tx) {
-    click_reply_link_from(host, href, ReplyFileClick::SidePanel, origin, tx);
+    click_reply_link(host, href, ReplyFileClick::SidePanel, tx);
 }
 
 /// Follows `href` clicked in the open session's timeline, a file link going where `click` says.
 /// Web, mail and heading links, inline code naming a file, a middle click and a plugin's link
 /// handler behave as [`open_reply_link`].
 pub fn click_reply_link(host: &mut dyn FilesHost, href: &str, click: ReplyFileClick, tx: &mut Tx) {
-    click_reply_link_from(host, href, click, crate::ops::OpenOrigin::Timeline, tx);
-}
-
-fn click_reply_link_from(
-    host: &mut dyn FilesHost,
-    href: &str,
-    click: ReplyFileClick,
-    origin: crate::ops::OpenOrigin,
-    tx: &mut Tx,
-) {
     // Refuse raw UNC/SMB/device paths BEFORE anything touches the filesystem or invokes plugins.
     if browser_policy::is_raw_unc_href(href) {
         host.toast_say(opencode_i18n::t!("rune.files.link.outside").to_owned(), href.trim().to_owned());
@@ -212,7 +197,7 @@ fn click_reply_link_from(
     }
     // Inline code naming a file (`code_paths`).
     if let Some(code) = href.strip_prefix(opencode_ui::style::CODE_LINK) {
-        return code_paths::open_code_path_from(host, code, origin, tx);
+        return code_paths::open_code_path(host, code, tx);
     }
     // A plugin's link handler (`LinkHandler`) takes the links it matches first.
     if host.plugin_open_link(href, tx) {
@@ -222,7 +207,7 @@ fn click_reply_link_from(
         if click == ReplyFileClick::FileManager && reveal_reply_file(host, &sid, href) {
             return;
         }
-        return open_link_from(host, &sid, None, href, origin, tx);
+        return open_link(host, &sid, None, href, tx);
     }
     // A new session's page: no side panel to open a file in. Never execute via OS default app;
     // at most reveal a local fixed-drive path in the file manager, routing the draft directory
@@ -279,17 +264,6 @@ fn open_web(host: &mut dyn FilesHost, sid: Option<&str>, url: &str, from_file: b
 /// Follows `href` clicked in session `sid`'s timeline, or in its file `from` (`Some`) rendered
 /// in the viewer, whose folder relative links resolve against.
 pub fn open_link(host: &mut dyn FilesHost, sid: &str, from: Option<&str>, href: &str, tx: &mut Tx) {
-    open_link_from(host, sid, from, href, crate::ops::OpenOrigin::Elsewhere, tx);
-}
-
-pub(crate) fn open_link_from(
-    host: &mut dyn FilesHost,
-    sid: &str,
-    from: Option<&str>,
-    href: &str,
-    origin: crate::ops::OpenOrigin,
-    tx: &mut Tx,
-) {
     // Refuse raw UNC/SMB/device paths BEFORE anything touches the filesystem or invokes plugins.
     if browser_policy::is_raw_unc_href(href) {
         host.toast_say(opencode_i18n::t!("rune.files.link.outside").to_owned(), href.trim().to_owned());
@@ -329,7 +303,7 @@ pub(crate) fn open_link_from(
                 markdown::scroll_to_heading(host, sid, &path, &h, tx);
             }
         }
-        Link::Inside { path, lines, heading } => open_file_link(host, sid, &path, lines, heading, origin, tx),
+        Link::Inside { path, lines, heading } => open_file_link(host, sid, &path, lines, heading, tx),
         Link::Outside { path, lines, heading } => {
             let drive = path.as_bytes().get(1) == Some(&b':');
             if !is_absolute(&path) || browser_policy::is_unc_or_device_path_for(&path, drive) {
@@ -344,8 +318,8 @@ pub(crate) fn open_link_from(
             if lines.is_none() && !data::is_virtual(&path) && host.try_open_outside_html(sid, &path, tx) {
                 return;
             }
-            open_file_link(host, sid, &path, lines, heading, origin, tx);
+            open_file_link(host, sid, &path, lines, heading, tx);
         }
-        Link::Skill { path, lines } | Link::Machine { path, lines } => open_file_link(host, sid, &path, lines, None, origin, tx),
+        Link::Skill { path, lines } | Link::Machine { path, lines } => open_file_link(host, sid, &path, lines, None, tx),
     }
 }

@@ -89,13 +89,30 @@ impl TableKnobs {
         reduced_motion: bool,
         render_tier: Option<rune::RenderTier>,
     ) -> Self {
-        let (look, width, hug, fade, columns) = crate::knobs::decode_tables(k);
+        let idx = |knob| k.get(knob).round() as usize;
         Self {
-            look,
-            width,
-            hug,
-            fade,
-            columns,
+            look: match idx(&crate::knobs::TABLE_SURFACE) {
+                0 => TableLook::Flat,
+                2 => TableLook::TonalTray,
+                3 => TableLook::Hairline,
+                _ => TableLook::ConsoleV2,
+            },
+            width: match idx(&crate::knobs::TABLE_WIDTH) {
+                1 => TableWidth::BleedRight,
+                2 => TableWidth::BleedSymmetric,
+                _ => TableWidth::Column,
+            },
+            hug: k.get(&crate::knobs::TABLE_HUG) > 0.5,
+            fade: match idx(&crate::knobs::TABLE_FADE) {
+                0 => TableFade::Pt16,
+                1 => TableFade::Pt36,
+                _ => TableFade::Pt56,
+            },
+            columns: if idx(&crate::knobs::TABLE_COLUMNS) == 1 {
+                TableColumns::WidestFirst
+            } else {
+                TableColumns::Proportional
+            },
             user_markdown: k.get(&crate::knobs::USER_MARKDOWN) > 0.5,
             reduced_motion,
             render_tier,
@@ -137,7 +154,6 @@ pub(super) struct TimelineRowCtx {
     pub(super) reduced_motion: bool,
     pub(super) software_decorative_reduced: bool,
     pub(super) assistive: bool,
-    pub(super) screen_reader: bool,
     pub(super) wrap_code: bool,
     pub(super) springing: bool,
     pub(super) sources_enabled: bool,
@@ -189,7 +205,6 @@ impl TimelineRowCtx {
                 wrap_code: s.wrap_code_blocks(),
                 fold_user: s.fold_user_messages(),
                 assistive: s.assistive(),
-                screen_reader: s.screen_reader(),
                 springing: crate::disclosure::springing(s),
                 transcript_media: s.transcript_media(),
                 sources_enabled: s.sources_enabled(),

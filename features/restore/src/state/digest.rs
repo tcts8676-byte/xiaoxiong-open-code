@@ -62,7 +62,7 @@ pub(crate) trait ValueDigest {
 impl ValueDigest for Digest {
     fn of(value: &Value) -> Self {
         let mut writer = DigestWriter::new();
-        opencode_kit::json::to_writer_dyn(&mut writer, value).expect("a JSON value is serializable");
+        serde_json::to_writer(&mut writer, value).expect("a JSON value is serializable");
         writer.digest()
     }
 }

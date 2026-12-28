@@ -382,7 +382,6 @@ impl crate::App {
                         self.check_sends();
                         let want_adopt = self.route == crate::Route::here(owned.page.key.id.clone())
                             || self.opening.as_ref().is_some_and(|o| o.id == owned.page.key.id)
-                            || crate::plugin_host::native::thread::contains(self, &owned.page.key.id)
                             || self.transcripts.contains_key(&owned.page.key.id)
                             || crate::reconnect::is_refreshing(self, &owned.page.key.id);
                         if want_adopt {
@@ -413,7 +412,6 @@ impl crate::App {
                         self.check_sends();
                         let want_adopt = self.route == crate::Route::here(owned.page.key.id.clone())
                             || self.opening.as_ref().is_some_and(|o| o.id == owned.page.key.id)
-                            || crate::plugin_host::native::thread::contains(self, &owned.page.key.id)
                             || self.transcripts.contains_key(&owned.page.key.id)
                             || crate::reconnect::is_refreshing(self, &owned.page.key.id);
                         if want_adopt {

@@ -23,7 +23,7 @@ use crate::App;
 #[derive(Clone, Debug)]
 pub(super) struct TabScope {
     pub is_builtin_browser: bool,
-    pub plugin_id: Option<Box<str>>,
+    pub plugin_id: String,
     pub tool_sid: Option<Option<String>>,
     pub in_flight: Vec<ToolScope>,
     pub tool_caller: Option<Option<String>>,
@@ -32,10 +32,7 @@ pub(super) struct TabScope {
 impl TabScope {
     pub(super) fn capture(ctx: &HostCtx<'_>) -> Self {
         let (is_builtin_browser, plugin_id) = vmx_of(ctx)
-            .map(|vmx| {
-                let is_builtin = vmx.half.is_builtin("browser");
-                (is_builtin, (!is_builtin).then(|| Box::<str>::from(&*vmx.half.id)))
-            })
+            .map(|vmx| (vmx.half.is_builtin("browser"), vmx.half.id.to_string()))
             .unwrap_or_default();
         let snap = current_tool_scope_snapshot(ctx);
         Self {
@@ -54,15 +51,14 @@ impl TabScope {
             return Some(browser_pane::TabDriver::Agent);
         }
         if !self.is_builtin_browser {
-            let plugin_id = self.plugin_id.as_deref().unwrap_or("");
             let name = app
                 .plugins
                 .list
                 .iter()
-                .find(|p| &*p.half.id == plugin_id)
+                .find(|p| &*p.half.id == self.plugin_id.as_str())
                 .map(|p| p.manifest.name.as_str())
                 .filter(|n| !n.trim().is_empty())
-                .unwrap_or(plugin_id);
+                .unwrap_or(self.plugin_id.as_str());
             return Some(browser_pane::TabDriver::plugin(name));
         }
         None
@@ -159,9 +155,6 @@ impl TabScope {
     pub(super) fn check_tab(&self, app: &App, id: u64, mutate: bool) -> Result<(), String> {
         if super::super::embeds::is_embed_tab(app, id) {
             return Err(tab_refusal(id, "is not accessible via the Browser service."));
-        }
-        if !mutate && self.is_builtin_browser && self.tool_sid.is_none() && self.in_flight.is_empty() {
-            return Ok(());
         }
         self.check_local_mcp_allowed(app)?;
         // Third-party plugins may NEVER script, navigate, or attach DevTools to preview/artifact tabs

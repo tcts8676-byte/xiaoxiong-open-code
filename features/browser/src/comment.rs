@@ -134,8 +134,7 @@ impl BrowserOverlay {
     pub fn hash_state(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash as _;
         fn hash_editor(h: &mut impl std::hash::Hasher, draft: &TextEdit, field: &Field) {
-            let subs = rune::spell::system_substitution_prefs();
-            (draft, field.alternate, field.mention.items(), field.mention.active(), subs.smart_period, subs.text_replacement).hash(h);
+            (draft, field.alternate, field.mention.items(), field.mention.active()).hash(h);
         }
         match &self.state {
             Overlay::Idle => 0u8.hash(h),

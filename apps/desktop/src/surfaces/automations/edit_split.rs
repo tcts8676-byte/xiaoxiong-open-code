@@ -11,15 +11,6 @@
 // `#[unsafe(link_section)]` / `extern "C"` under `all(target_arch = "wasm32", rune_wasm_split)`.
 #![deny(unsafe_code)]
 
-impl opencode_feature_automations::edit::split_bridge::AutomationsStateMut for crate::App {
-    #[inline]
-    fn automations_state_mut(&mut self) -> &mut opencode_feature_automations::State {
-        self.kernel
-            .slots
-            .get_mut(&crate::surfaces::automations::adapter::AUTOMATIONS)
-    }
-}
-
 #[cfg(all(target_arch = "wasm32", not(rune_wasm_split)))]
 #[inline]
 pub(super) fn install_eager() {
@@ -28,7 +19,10 @@ pub(super) fn install_eager() {
 }
 
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-pub(super) use imp::{cancel_for_server, on_close, poll_if_requested, setup_waker};
+pub(super) use imp::{
+    automations_visible, cancel_for_server, finish_cancel_wake, on_close, poll_if_requested,
+    reset_unsettled_driver, setup_waker, touch_automations,
+};
 
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 mod imp {
@@ -87,14 +81,14 @@ mod imp {
         },
     };
 
-    fn touch_automations(s: &App, tx: &mut Tx) {
+    pub(in super::super) fn touch_automations(s: &App, tx: &mut Tx) {
         if s.kernel.slots.try_untracked(&AUTOMATIONS).is_some() {
             s.kernel.slots.touch(&AUTOMATIONS);
         }
         tx.instant();
     }
 
-    fn reset_unsettled_driver(
+    pub(in super::super) fn reset_unsettled_driver(
         s: &mut App,
         slot: &'static Slot<HookSplitDriver>,
         state: LoadState,
@@ -108,7 +102,7 @@ mod imp {
         }
     }
 
-    fn finish_cancel_wake(
+    pub(in super::super) fn finish_cancel_wake(
         s: &mut App,
         tx: Option<&mut Tx>,
         wake_key: WakeKey,
@@ -142,7 +136,7 @@ mod imp {
         }
     }
 
-    fn automations_visible(s: &App) -> bool {
+    pub(in super::super) fn automations_visible(s: &App) -> bool {
         *Tracked::untracked(&s.route) == Route::Automations && !s.settings_open()
     }
 

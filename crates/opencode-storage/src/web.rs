@@ -176,38 +176,6 @@ fn cache_idb_key(sidecar: Option<&str>, key: &str) -> String {
     }
 }
 
-/// Borrowed lookup key matching [`StateKey`] `(String, String)` without heap allocation.
-struct PairKey<'a>(&'a str, &'a str);
-
-impl std::hash::Hash for PairKey<'_> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Match `(String, String)`'s tuple `Hash` impl (`self.0` then `self.1`).
-        self.0.hash(state);
-        self.1.hash(state);
-    }
-}
-
-impl indexmap::Equivalent<StateKey> for PairKey<'_> {
-    fn equivalent(&self, key: &StateKey) -> bool {
-        self.0 == key.0.as_str() && self.1 == key.1.as_str()
-    }
-}
-
-fn insert_boot_row(
-    rows: &mut BTreeMap<String, BTreeMap<String, crate::cache::StateVal>>,
-    name: &str,
-    key: &str,
-    val: crate::cache::StateVal,
-) {
-    if let Some(bucket) = rows.get_mut(name) {
-        bucket.insert(key.to_owned(), val);
-    } else {
-        let mut bucket = BTreeMap::new();
-        bucket.insert(key.to_owned(), val);
-        rows.insert(name.to_owned(), bucket);
-    }
-}
-
 impl Storage {
     /// Opens the browser's stores: hot boot keys read from `localStorage` now, cold/lazy rows
     /// indexed as `StateVal::Stored` without `ls.get_item`, IndexedDB opening behind.
@@ -234,7 +202,7 @@ impl Storage {
                 }
                 if !matches!(name, PLUGINS | TRUST) && is_lazy_web_row(name, key, &active_windows) {
                     report.keys += 1;
-                    insert_boot_row(&mut rows, name, key, crate::cache::StateVal::Stored);
+                    rows.entry(name.to_owned()).or_default().insert(key.to_owned(), crate::cache::StateVal::Stored);
                     continue;
                 }
                 let Some(value) = ls.get_item(&full).ok().flatten() else { continue };
@@ -242,7 +210,11 @@ impl Storage {
                 match name {
                     PLUGINS => { cache.plugins.insert(key.to_owned(), value == "1"); }
                     TRUST => { cache.trust.insert(key.to_owned(), value); }
-                    _ => insert_boot_row(&mut rows, name, key, crate::cache::StateVal::Present(value.into())),
+                    _ => {
+                        rows.entry(name.to_owned())
+                            .or_default()
+                            .insert(key.to_owned(), crate::cache::StateVal::Present(value.into()));
+                    }
                 }
             }
             // v2.5.1 web persisted `settings.v3` at bare `localStorage["settings.v3"]` without a
@@ -256,12 +228,9 @@ impl Storage {
             {
                 let value: Arc<str> = raw.into();
                 report.keys += 1;
-                insert_boot_row(
-                    &mut rows,
-                    "opencode.global.dat",
-                    "settings.v3",
-                    crate::cache::StateVal::Present(value.clone()),
-                );
+                rows.entry("opencode.global.dat".to_owned())
+                    .or_default()
+                    .insert("settings.v3".to_owned(), crate::cache::StateVal::Present(value.clone()));
                 seeded_settings_v3 = Some(value);
             }
         }
@@ -382,7 +351,7 @@ impl Backend {
         let Some(web) = self.web.as_ref() else { return crate::ColdRead::Unavailable };
         let w = web.borrow();
         // Preserve read-your-own-writes when this tab has an unflushed coalesced write for `(name, key)`.
-        if let Some((val, _)) = wb::peek_eq(&w.state, &PairKey(name, key)) {
+        if let Some((val, _)) = wb::peek(&w.state, &(name.to_owned(), key.to_owned())) {
             return match val {
                 Some(v) => crate::ColdRead::Present(v.clone()),
                 None => crate::ColdRead::Absent,
@@ -464,18 +433,27 @@ fn handle(web: &Rc<RefCell<Web>>, cmd: Cmd) {
 /// Runs `f` after `ms` on the page's event loop. A stale timer is fenced by its machine's attempt.
 #[inline]
 pub(super) fn later(ms: u64, f: impl FnOnce() + 'static) {
-    later_boxed(ms, Box::new(f));
+    let mut f = Some(f);
+    later_boxed(ms, Box::new(move || {
+        if let Some(run) = f.take() {
+            run();
+        }
+    }));
 }
 
 #[inline(never)]
-fn later_boxed(ms: u64, f: Box<dyn FnOnce()>) {
+fn later_boxed(ms: u64, f: Box<dyn FnMut()>) {
     let Some(window) = web_sys::window() else { return };
-    let callback = Closure::once_into_js(move |run: bool| {
-        if run {
-            f();
-        }
-    });
-    idb::schedule_once(&window, i32::try_from(ms).unwrap_or(i32::MAX), callback.unchecked_ref());
+    let callback = Closure::<dyn FnMut()>::wrap(f);
+    if window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            callback.as_ref().unchecked_ref(),
+            i32::try_from(ms).unwrap_or(i32::MAX),
+        )
+        .is_ok()
+    {
+        drop(callback.into_js_value());
+    }
 }
 
 pub(crate) fn lock_cache(cache: &Arc<std::sync::Mutex<crate::cache::Cache>>) -> std::sync::MutexGuard<'_, crate::cache::Cache> {

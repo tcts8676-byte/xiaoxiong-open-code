@@ -35,11 +35,9 @@ fn bundle_bytes(id: &str, rev: &str, origin: &Origin, hash: Option<&str>) -> usi
         .saturating_add(hash.map_or(0, str::len))
 }
 
-type StagedEntry = (String, usize, CachedBundle);
-
 #[derive(Default)]
 pub(super) struct StagedBundles {
-    by_server: Vec<(ServerKey, Vec<StagedEntry>)>,
+    by_server: BTreeMap<ServerKey, BTreeMap<String, (usize, CachedBundle)>>,
     total_bytes: usize,
 }
 
@@ -57,21 +55,17 @@ impl StagedBundles {
             }
             let id = &p.entry.server_id;
             let bytes = bundle_bytes(id, &p.entry.revision, &p.found.origin, p.found.hash.as_deref());
-            let (prev, count) = self
-                .by_server
-                .iter()
-                .find(|(k, _)| k == key)
-                .map_or((false, 0), |(_, entries)| (entries.iter().any(|entry| entry.0 == *id), entries.len()));
+            let prev = self.by_server.get(key).and_then(|m| m.get(id)).map(|(sz, _)| *sz);
             if bytes > MAX_STAGED_BUNDLE_BYTES {
-                if prev {
+                if prev.is_some() {
                     self.remove_entry(key, id);
                 }
                 continue;
             }
-            if !prev && count >= MAX_STAGED_BUNDLES_PER_SERVER {
+            if prev.is_none() && self.by_server.get(key).map_or(0, BTreeMap::len) >= MAX_STAGED_BUNDLES_PER_SERVER {
                 continue;
             }
-            if prev {
+            if prev.is_some() {
                 self.remove_entry(key, id);
             }
             while self.total_bytes.saturating_add(bytes) > MAX_STAGED_BUNDLE_BYTES {
@@ -81,12 +75,7 @@ impl StagedBundles {
                 }
             }
             let bundle = (p.entry.revision.clone(), p.found.origin.clone(), p.found.manifest.clone(), p.found.hash.clone());
-            let entry = (id.clone(), bytes, bundle);
-            if let Some((_, entries)) = self.by_server.iter_mut().find(|(k, _)| k == key) {
-                entries.push(entry);
-            } else {
-                self.by_server.push((key.clone(), vec![entry]));
-            }
+            self.by_server.entry(key.clone()).or_default().insert(id.clone(), (bytes, bundle));
             self.total_bytes = self.total_bytes.saturating_add(bytes);
             inserted_any = true;
         }
@@ -94,17 +83,16 @@ impl StagedBundles {
     }
 
     pub(super) fn extend_cached(&self, key: &ServerKey, cached: &mut BTreeMap<String, CachedBundle>) {
-        if let Some((_, entries)) = self.by_server.iter().find(|(k, _)| k == key) {
-            for (k, _, v) in entries {
+        if let Some(map) = self.by_server.get(key) {
+            for (k, (_, v)) in map {
                 cached.insert(k.clone(), v.clone());
             }
         }
     }
 
     pub(super) fn clear_server(&mut self, key: &ServerKey) {
-        if let Some(idx) = self.by_server.iter().position(|(k, _)| k == key) {
-            let (_, entries) = self.by_server.swap_remove(idx);
-            for (_, sz, _) in entries {
+        if let Some(map) = self.by_server.remove(key) {
+            for (sz, _) in map.into_values() {
                 self.total_bytes = self.total_bytes.saturating_sub(sz);
             }
         }
@@ -115,11 +103,11 @@ impl StagedBundles {
             return;
         }
         let mut dropped = 0usize;
-        self.by_server.retain(|(k, entries)| {
-            if keep(k) && !entries.is_empty() {
+        self.by_server.retain(|k, map| {
+            if keep(k) && !map.is_empty() {
                 true
             } else {
-                for (_, sz, _) in entries {
+                for (sz, _) in map.values() {
                     dropped = dropped.saturating_add(*sz);
                 }
                 false
@@ -136,43 +124,31 @@ impl StagedBundles {
     }
 
     fn remove_entry(&mut self, key: &ServerKey, id: &str) {
-        let Some(server_idx) = self.by_server.iter().position(|(k, _)| k == key) else {
-            return;
-        };
-        let entries = &mut self.by_server[server_idx].1;
-        if let Some(entry_idx) = entries.iter().position(|entry| entry.0 == id) {
-            let (_, sz, _) = entries.swap_remove(entry_idx);
-            self.total_bytes = self.total_bytes.saturating_sub(sz);
+        let mut empty = false;
+        if let Some(map) = self.by_server.get_mut(key) {
+            if let Some((sz, _)) = map.remove(id) {
+                self.total_bytes = self.total_bytes.saturating_sub(sz);
+            }
+            empty = map.is_empty();
         }
-        if entries.is_empty() {
-            self.by_server.swap_remove(server_idx);
+        if empty {
+            self.by_server.remove(key);
         }
     }
 
     fn evict_one(&mut self, prefer_keep: &ServerKey) -> bool {
-        let Some(victim_idx) = self
-            .by_server
-            .iter()
-            .enumerate()
-            .min_by(|(_, (a, _)), (_, (b, _))| {
-                (a == prefer_keep).cmp(&(b == prefer_keep)).then_with(|| a.cmp(b))
-            })
-            .map(|(idx, _)| idx)
-        else {
+        let Some(victim) = self.by_server.keys().find(|&k| k != prefer_keep).or_else(|| self.by_server.keys().next()).cloned() else {
             return false;
         };
-        let entries = &mut self.by_server[victim_idx].1;
-        if let Some(entry_idx) = entries
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.0.cmp(&b.0))
-            .map(|(idx, _)| idx)
-        {
-            let (_, sz, _) = entries.swap_remove(entry_idx);
-            self.total_bytes = self.total_bytes.saturating_sub(sz);
+        let mut empty = false;
+        if let Some(map) = self.by_server.get_mut(&victim) {
+            if let Some((_, (sz, _))) = map.pop_first() {
+                self.total_bytes = self.total_bytes.saturating_sub(sz);
+            }
+            empty = map.is_empty();
         }
-        if entries.is_empty() {
-            self.by_server.swap_remove(victim_idx);
+        if empty {
+            self.by_server.remove(&victim);
         }
         true
     }

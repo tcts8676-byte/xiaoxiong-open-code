@@ -1,13 +1,11 @@
 //! Palette entry construction, ranking, filtering, and keyboard list navigation.
 
-use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use opencode_kit::model::SessionInfo;
 use opencode_kit::servers::ServerKey;
-use opencode_search::SearchFold;
-use opencode_search::case_fold::lower_query;
+use opencode_search::case_fold::{LowerQuery, lower_query};
 use opencode_search::file_rank::{file_tab_path, parse_path_and_line};
 use opencode_search::query::{Highlight, cycle};
 use opencode_ui::keymap::Bind;
@@ -204,91 +202,57 @@ fn subsequence(hay: &str, needle: &str) -> bool {
     needle.chars().all(|c| letters.any(|h| h == c))
 }
 
-/// Pre-folded query matching case- and accent-insensitively via [`SearchFold`] (keeping accents
-/// that appear in the query), with a zero-allocation fast path for ASCII haystacks.
-pub(crate) struct FoldQuery<'a> {
-    fold: SearchFold,
-    folded: Cow<'a, str>,
-    ascii: bool,
+/// Only `İ` (`U+0130` -> `"i\u{0307}"`) and `K` (`U+212A` -> `"k"`) lowercase from non-ASCII into
+/// ASCII under `str::to_lowercase` (matching `opencode_search::case_fold`).
+#[inline]
+fn ascii_fold_safe(lower_ascii: &str) -> bool {
+    !lower_ascii.bytes().any(|b| matches!(b, b'i' | b'k'))
 }
 
-impl<'a> FoldQuery<'a> {
-    /// Folds `q` without trimming whitespace, borrowing it when already lowercase ASCII.
-    #[inline]
-    pub(crate) fn new(q: &'a str) -> Self {
-        if q.is_ascii() {
-            return Self {
-                fold: SearchFold::default(),
-                folded: lower_query(q),
-                ascii: true,
-            };
-        }
-        let fold = SearchFold::for_query(q);
-        let folded = fold.fold(q);
-        let ascii = folded.is_ascii();
-        Self { fold, folded: Cow::Owned(folded), ascii }
-    }
-
-    /// Returns whether `hay` contains `q` under [`SearchFold`].
-    #[inline]
-    pub(crate) fn matches(&self, hay: &str) -> bool {
-        if self.folded.is_empty() {
-            return true;
-        }
-        if hay.is_ascii() {
-            return self.ascii && opencode_search::case_fold::contains_fold(hay, &self.folded);
-        }
-        self.fold.fold(hay).contains(&*self.folded)
-    }
-}
-
-fn folded_pair(hay: &str, needle_lower: &str) -> (String, String) {
-    // Lowercasing `İ` leaves `i` + combining dot above, which would otherwise count as an accent.
-    let needle: Cow<'_, str> = if needle_lower.contains("i\u{307}") {
-        Cow::Owned(needle_lower.replace("i\u{307}", "i"))
-    } else {
-        Cow::Borrowed(needle_lower)
-    };
-    let fold = SearchFold::for_query(&needle);
-    (fold.fold(hay), fold.fold(&needle))
-}
-
-/// Case- and accent-insensitive subsequence match against an already-lowercased `needle_lower`.
+/// Case-insensitive subsequence match against an already-lowercased `needle_lower`.
 fn subsequence_fold(hay: &str, needle_lower: &str) -> bool {
     if needle_lower.is_empty() {
         return true;
     }
-    if hay.is_ascii() && needle_lower.is_ascii() {
-        let mut bytes = hay.bytes();
-        return needle_lower.bytes().all(|n| bytes.any(|h| h.to_ascii_lowercase() == n));
+    if needle_lower.is_ascii() {
+        if ascii_fold_safe(needle_lower) || hay.is_ascii() {
+            let mut bytes = hay.bytes();
+            return needle_lower.bytes().all(|n| bytes.any(|h| h.to_ascii_lowercase() == n));
+        }
+    } else if hay.is_ascii() {
+        return false;
+    } else if hay.contains('Σ') {
+        // Contextual final sigma (`Σ` -> `ς` vs `σ`) is the only case where `str::to_lowercase`
+        // differs from streaming `char::to_lowercase`.
+        return subsequence(&hay.to_lowercase(), needle_lower);
     }
-    let (hay, needle) = folded_pair(hay, needle_lower);
-    subsequence(&hay, &needle)
+    let mut letters = hay.chars().flat_map(char::to_lowercase);
+    needle_lower.chars().all(|c| letters.any(|h| h == c))
 }
 
-/// Case- and accent-insensitive substring check against an already-lowercased `needle_lower`.
+/// Case-insensitive substring check against an already-lowercased `needle_lower`, delegating to
+/// [`opencode_search::case_fold::contains_fold`].
 #[inline]
 pub(crate) fn contains_fold(hay: &str, needle_lower: &str) -> bool {
-    if needle_lower.is_empty() {
-        return true;
-    }
-    if hay.is_ascii() && needle_lower.is_ascii() {
-        return opencode_search::case_fold::contains_fold(hay, needle_lower);
-    }
-    let (hay, needle) = folded_pair(hay, needle_lower);
-    hay.contains(needle.as_str())
+    opencode_search::case_fold::contains_fold(hay, needle_lower)
 }
 
-/// Case- and accent-insensitive prefix check against an already-lowercased `needle_lower`.
+/// Case-insensitive prefix check against an already-lowercased `needle_lower`.
 fn starts_with_fold(hay: &str, needle_lower: &str) -> bool {
     if needle_lower.is_empty() {
         return true;
     }
-    if hay.is_ascii() && needle_lower.is_ascii() {
-        return hay.as_bytes().get(..needle_lower.len()).is_some_and(|p| p.eq_ignore_ascii_case(needle_lower.as_bytes()));
+    if needle_lower.is_ascii() {
+        if ascii_fold_safe(needle_lower) || hay.is_ascii() {
+            return hay.as_bytes().get(..needle_lower.len()).is_some_and(|p| p.eq_ignore_ascii_case(needle_lower.as_bytes()));
+        }
+    } else if hay.is_ascii() {
+        return false;
+    } else if hay.contains('Σ') {
+        return hay.to_lowercase().starts_with(needle_lower);
     }
-    let (hay, needle) = folded_pair(hay, needle_lower);
-    hay.starts_with(needle.as_str())
+    let mut chars = hay.chars().flat_map(char::to_lowercase);
+    needle_lower.chars().all(|c| chars.next() == Some(c))
 }
 
 fn matches_lower(e: &Entry, q: &str) -> bool {
@@ -520,7 +484,7 @@ pub(crate) fn searching(host: &dyn SwitcherHost) -> bool {
     // A source that hasn't heard the typed query yet is about to search it.
     let sessions = asks_sessions(host, q) && (sw.sessions.query() != Some(q) || sw.sessions.loading());
     // A large list's index is still building for a typed query.
-    let index = sw.mode != SwitcherMode::Commands && !(sw.mode == SwitcherMode::QuickOpen && host.unified_search()) && !q.trim().is_empty() && search_index::is_building_for_switcher(host);
+    let index = sw.mode != SwitcherMode::Commands && !(sw.mode == SwitcherMode::QuickOpen && host.unified_search()) && !q.trim().is_empty() && search_index::is_building(host);
     let files = files_session(host).is_some() && {
         let clean = parse_path_and_line(q).0;
         !clean.is_empty() && (sw.files.query() != Some(clean.as_str()) || sw.files.loading())
@@ -555,7 +519,7 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
     };
     if sw.mode == SwitcherMode::Commands {
         let trimmed = q.trim();
-        let query = FoldQuery::new(trimmed);
+        let query = LowerQuery::new(trimmed);
         // `Action::Command` has `id = ""` in `matches_lower`, so `parse_session_id` cannot match it.
         let match_all = trimmed.is_empty() || query.matches(commands_group);
         return all
@@ -616,7 +580,7 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
     }
     let trimmed = q.trim();
     let q_lower = lower_query(trimmed);
-    let query = FoldQuery::new(trimmed);
+    let query = LowerQuery::new(&q_lower);
     let match_all_commands = trimmed.is_empty() || query.matches(commands_group);
     let found: Vec<Entry> = all
         .iter()

@@ -2,7 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -210,7 +209,7 @@ pub fn start(host: &mut dyn ExportLogsHost) {
                     let result = write_archive(inputs);
                     match &result {
                         Ok(path) => reveal(path, suppress_reveal),
-                        Err(e) => { writeln!(std::io::stderr(), "export logs: {e}").ok(); }
+                        Err(e) => eprintln!("export logs: {e}"),
                     }
                     drop(tx.send(Outcome {
                         attempt,
@@ -233,7 +232,7 @@ pub fn start(host: &mut dyn ExportLogsHost) {
                     );
                 }
                 Err(e) => {
-                    writeln!(std::io::stderr(), "export logs: {e}").ok();
+                    eprintln!("export logs: {e}");
                     host.toast_fail_error(t!("rune.exportLogs.failed"), &e.to_string());
                 }
             }
@@ -292,11 +291,11 @@ fn reveal(file: &Path, suppress_reveal: fn() -> bool) {
         return;
     }
     if suppress_reveal() {
-        writeln!(std::io::stderr(), "export logs: wrote {}", file.display()).ok();
+        eprintln!("export logs: wrote {}", file.display());
         return;
     }
     if let Err(e) = harness_log::reveal(&path_str) {
-        writeln!(std::io::stderr(), "export logs: shell reveal failed ({e}), trying fallback").ok();
+        eprintln!("export logs: shell reveal failed ({e}), trying fallback");
         reveal_fallback(file);
     }
 }
@@ -308,7 +307,7 @@ fn reveal_fallback(file: &Path) {
         use std::os::windows::process::CommandExt;
         let s = file.to_string_lossy();
         if s.contains(['"', '\0', '\r', '\n']) {
-            writeln!(std::io::stderr(), "export logs: reveal fallback refused unsafe path").ok();
+            eprintln!("export logs: reveal fallback refused unsafe path");
             return;
         }
         std::process::Command::new("explorer.exe")
@@ -325,6 +324,6 @@ fn reveal_fallback(file: &Path) {
         .arg(file.parent().unwrap_or(file))
         .spawn();
     if let Err(e) = spawned {
-        writeln!(std::io::stderr(), "export logs: reveal: {e}").ok();
+        eprintln!("export logs: reveal: {e}");
     }
 }

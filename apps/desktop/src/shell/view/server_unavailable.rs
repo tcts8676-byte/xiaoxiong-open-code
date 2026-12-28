@@ -1,12 +1,10 @@
 //! What a session or draft tab shows instead of itself while its server can't serve it (`session/server-unavailable-panel.tsx`): `ServerUnavailablePanel`
 //! (unreachable, or an incompatible version) and `ServerSignedOutPanel` (the server refused our credentials). A plugin server's own cover (`PluginServerCover`) is the plugin host's.
 
-use std::borrow::Cow;
-
 use opencode_i18n::t;
 use opencode_kit::servers::ServerKey;
 use opencode_servers::health::{self, Health};
-use rune::{El, Tx, col, icon, row, text, text_static};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 
@@ -59,20 +57,13 @@ pub fn panel(p: &Pal, cover: Cover, server: &ServerKey, close: Option<&str>) -> 
 
 /// `SessionStatePanel`'s frame: centred, 24 in from the sides, 168 clear below, 16 up (`h-full px-6 pb-42 -mt-4 ... gap-4`).
 fn frame(key: &str, children: Vec<El>) -> El {
-    col().key(key).grow(1.0).w_full().min_h(0.0).px(24.0).pb(168.0 + 32.0).items_center().justify_center().gap(16.0).children(children)
+    col().key(key.to_owned()).grow(1.0).w_full().min_h(0.0).px(24.0).pb(168.0 + 32.0).items_center().justify_center().gap(16.0).children(children)
 }
 
-fn cow_text(content: Cow<'static, str>) -> El {
-    match content {
-        Cow::Borrowed(s) => text_static(s),
-        Cow::Owned(s) => text(s),
-    }
-}
-
-fn heading(p: &Pal, title: &'static str, description: Cow<'static, str>) -> El {
+fn heading(p: &Pal, title: String, description: String) -> El {
     col().items_center().gap(8.0)
-        .child(text_static(title).font(TITLE).color(p.text).max_w(448.0).wrap().align(rune::Align::Center))
-        .child(cow_text(description).font(BODY).color(p.v1_text_weak).max_w(448.0).wrap().align(rune::Align::Center))
+        .child(text(title).font(TITLE).color(p.text).max_w(448.0).wrap().align(rune::Align::Center))
+        .child(text(description).font(BODY).color(p.v1_text_weak).max_w(448.0).wrap().align(rune::Align::Center))
 }
 
 fn dismiss_button(p: &Pal, dismiss: Dismiss<'_>) -> El {
@@ -109,19 +100,19 @@ pub fn unavailable(p: &Pal, reason: Reason, server: &ServerKey, dismiss: Option<
         Reason::Unreachable if intercepted => (
             "session-unreachable",
             t!("session.error.signedOut"),
-            Cow::Borrowed(t!("rune.session.interceptedCopy")),
+            t!("rune.session.interceptedCopy").to_owned(),
         ),
         Reason::Unreachable => (
             "session-unreachable",
             t!("session.error.unreachable"),
-            Cow::Owned(t!("session.error.unreachable.description", server = name)),
+            t!("session.error.unreachable.description", server = name).to_owned(),
         ),
         Reason::Incompatible => {
             let version = health::version(runtime::health(server).as_ref()).unwrap_or("1").to_owned();
-            ("session-incompatible", t!("session.error.incompatible"), Cow::Owned(t!("session.error.incompatible.description", server = name, version = version)))
+            ("session-incompatible", t!("session.error.incompatible"), t!("session.error.incompatible.description", server = name, version = version).to_owned())
         }
     };
-    let mut children = vec![icon(&ic::OUTLINE_HEXAGONAL_WARNING, 20.0).color(p.danger), heading(p, title, description)];
+    let mut children = vec![icon(&ic::OUTLINE_HEXAGONAL_WARNING, 20.0).color(p.danger), heading(p, title.to_owned(), description)];
     let mut actions = Vec::new();
     if reason == Reason::Unreachable {
         let action = Recovery::for_unavailable(server, intercepted);
@@ -197,11 +188,11 @@ impl Recovery {
         }
     }
 
-    fn label(&self) -> Cow<'static, str> {
+    fn label(&self) -> String {
         match self {
-            Self::PageReload(_) => Cow::Owned(format!("{} / {}", t!("rune.browser.prompt.auth.signIn"), t!("rune.browser.menu.reload"))),
-            Self::EditSaved(_) | Self::PageSignIn | Self::Plugin(_) => Cow::Borrowed(t!("session.error.signedOut.signIn")),
-            Self::ReconnectLocal | Self::Reconnect(_) | Self::OpenServerSettings(_) => Cow::Borrowed(t!("project.start.reconnect")),
+            Self::PageReload(_) => format!("{} / {}", t!("rune.browser.prompt.auth.signIn"), t!("rune.browser.menu.reload")),
+            Self::EditSaved(_) | Self::PageSignIn | Self::Plugin(_) => t!("session.error.signedOut.signIn").to_owned(),
+            Self::ReconnectLocal | Self::Reconnect(_) | Self::OpenServerSettings(_) => t!("project.start.reconnect").to_owned(),
         }
     }
 
@@ -315,24 +306,24 @@ fn is_plugin_server(key: &ServerKey) -> bool {
 pub fn signed_out(p: &Pal, server: &ServerKey) -> El {
     let name = runtime::label(server);
     let description = if is_server_intercepted(server) {
-        Cow::Borrowed(t!("rune.session.interceptedCopy"))
+        t!("rune.session.interceptedCopy").to_owned()
     } else {
-        Cow::Owned(t!("session.error.signedOut.description", server = name))
+        t!("session.error.signedOut.description", server = name).to_owned()
     };
     let action = Recovery::for_server(server);
     let button = crate::widgets::button(action.label(), ButtonVariant::Neutral);
     frame("session-signed-out", vec![
         icon(&ic::LOCK, 20.0).color(p.icon_muted),
-        heading(p, t!("session.error.signedOut"), description),
+        heading(p, t!("session.error.signedOut").to_owned(), description),
         button.on_press(move |s: &mut App, tx: &mut Tx| action.run(s, tx)).build(&crate::palette::kit(p)).key("session-signed-out-sign-in"),
     ])
 }
 
 /// The session header's word for a signed-out server whose session stays on screen: what [`signed_out`] says, in one line, with its recovery action as a clickable link.
 pub fn signed_out_status(p: &Pal, server: &ServerKey) -> El {
-    let label = text_static(t!("session.error.signedOut")).font(crate::view::UI_SMALL).color(p.faint);
+    let label = text(t!("session.error.signedOut").to_owned()).font(crate::view::UI_SMALL).color(p.faint);
     let action = Recovery::for_server(server);
-    let link = cow_text(action.label()).key("connection-sign-in").role("button").font(crate::view::UI_SMALL).color(p.text);
+    let link = text(action.label()).key("connection-sign-in").role("button").font(crate::view::UI_SMALL).color(p.text);
     row().key("connection-status").gap(6.0).center_y().child(label).child(link.on_press(move |s: &mut App, tx: &mut Tx| action.run(s, tx)))
 }
 
@@ -344,7 +335,7 @@ fn saved_url(key: &ServerKey) -> Option<String> {
 /// `SessionNotFoundPanel`: the server's name and the session's id, and Close tab (or Main session for a child route).
 pub fn not_found(p: &Pal, server: &ServerKey, id: &str, dismiss: Dismiss<'_>) -> El {
     let ident = col().items_center().gap(4.0).child(text(runtime::label(server)).font(BODY).color(p.text))
-        .child(text(id).font(ID).color(p.v1_text_base).fill(p.text.alpha(0.08)).radius(4.0).px(4.0).py(2.0));
-    let heading = heading(p, t!("session.error.notFound"), Cow::Borrowed(t!("session.error.notFound.description")));
+        .child(text(id.to_owned()).font(ID).color(p.v1_text_base).fill(p.text.alpha(0.08)).radius(4.0).px(4.0).py(2.0));
+    let heading = heading(p, t!("session.error.notFound").to_owned(), t!("session.error.notFound.description").to_owned());
     frame("session-not-found", vec![heading, ident, dismiss_button(p, dismiss)])
 }

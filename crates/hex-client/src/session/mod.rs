@@ -112,12 +112,10 @@ pub fn dictate(file: &Path, support: &Path, source: &str, cmds: &Receiver<Cmd>, 
     }
 }
 
-/// Hex's own capture: every Hex off Windows has one; check `/capabilities` so a Hex whose
-/// capture isn't ready yet offers to open Hex instead of asking for an update.
+/// Hex's own capture: every Hex off Windows has one.
 #[cfg(not(windows))]
 fn run(hex: &Hex, cmds: &Receiver<Cmd>, warming: bool, heard: &mut dyn FnMut(Heard)) {
-    let records = hex.capabilities().is_some_and(|c| c.capture);
-    captured::run(hex, cmds, warming, records, heard);
+    captured::run(hex, cmds, warming, false, heard);
 }
 
 /// Hex's own capture when this Windows Hex says it has one, else a stream the app records for.

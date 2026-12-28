@@ -45,9 +45,7 @@ use super::plugin::Contribs;
 pub use super::poll_state::DormantReadiness;
 use super::poll_state::{DormantWake, PluginPollSlot};
 use crate::App;
-use crate::plugin_host::PluginHost;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::plugin_host::tasks;
+use crate::plugin_host::{PluginHost, tasks};
 
 /// Where the records are: a state row in a namespace the boot record carries whole.
 pub(super) const RECORDS: (&str, &str) = (crate::storage::DEV, "plugins.contributions");
@@ -157,7 +155,6 @@ impl Dormant {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn forget_old_file() {
     let Some(cache) = crate::dirs::cache() else { return };
     tasks::run(move || {
@@ -166,9 +163,6 @@ fn forget_old_file() {
         }
     });
 }
-#[cfg(target_arch = "wasm32")]
-#[inline]
-fn forget_old_file() {}
 
 /// Polls `images`, `videos`, and `audio` only when `media_wake_seq` advanced or a store has pending work.
 pub(super) fn poll_media(plugins: &PluginHost) -> (bool, bool, Vec<CaptureLevel>, Vec<(String, u32)>) {

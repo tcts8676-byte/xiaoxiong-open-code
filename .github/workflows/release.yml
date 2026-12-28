@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
+    timeout-minutes: 10
     if: github.ref == 'refs/heads/main' && github.repository == 'tcts8676-byte/xiaoxiong-open-code'
     runs-on: ubuntu-latest
     permissions:
@@ -108,11 +109,11 @@ jobs:
           git fetch origin main upstream
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release already exists: $TAG"
-            git push origin --delete "build/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+            if [[ $SHA != "$GITHUB_SHA" ]]; then git push origin --delete "build/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true; fi
             exit 0
           fi
           test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$GITHUB_SHA" "$SHA"
           git push --atomic origin "$SHA:refs/heads/main" "$BASE:refs/heads/upstream" "$SHA:refs/tags/$TAG"
           gh release create "$TAG" dist/* --verify-tag --latest --title "OpenCode-Xiao $TAG" --notes "Apple Silicon 个人使用版（未进行 Apple 公证）。基于 https://github.com/anomalyco/opencode/releases/tag/v$VERSION ，源码 $SOURCE 。下载 ZIP 解压后放入 ~/Applications。"
-          git push origin --delete "build/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+          if [[ $SHA != "$GITHUB_SHA" ]]; then git push origin --delete "build/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true; fi

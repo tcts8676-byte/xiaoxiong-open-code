@@ -1,0 +1,14 @@
+#:schema ../plugin.schema.json
+entry = "init.js"
+id = "tokens-out-speed"
+name = "Background"
+version = "1.3.0"
+contract = "1.15"
+description = "自定义窗口背景图片（不透明度可调）"
+authors = ["labubu"]
+license = "MIT"
+capabilities = ["process"]
+
+[[stores]]
+name = "background"
+scope = "global"

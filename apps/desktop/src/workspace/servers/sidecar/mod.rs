@@ -675,7 +675,10 @@ fn probe_initial() -> Option<ConnectedService> {
 fn server_flags() -> (bool, bool) {
     let packaged = !cfg!(debug_assertions);
     let flag = |k: &str| std::env::var_os(k).is_some_and(|v| v == "1");
-    let reuse = !packaged && flag("OPENCODE_DESKTOP_REUSE_SERVER");
+    // The official client may still be using this service when our last window exits.
+    let shared = option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.labubu.xiaoxiong.opencode")
+        && !flag("OPENCODE_DESKTOP_ISOLATED_SERVER");
+    let reuse = shared || (!packaged && flag("OPENCODE_DESKTOP_REUSE_SERVER"));
     let isolated = !packaged && !reuse && flag("OPENCODE_DESKTOP_ISOLATED_SERVER");
     (reuse, isolated)
 }

@@ -281,6 +281,45 @@ fn step(state: &mut State, event: Event) -> Effects<Effect> {
 pub(crate) struct Splash {
     state: Cell<State>,
     wake_armed: Cell<bool>,
+    intro: std::cell::RefCell<Option<Intro>>,
+    checked_intro: Cell<bool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Intro {
+    image: rune::Image,
+    requested: Instant,
+    started: Option<f64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Intro {
+    // One pass, including the GIF's initial hold, then fade during its final still.
+    const END: f64 = 1.82;
+
+    fn view(slot: &Splash, reduced: bool, clock: f64) -> Option<El> {
+        static CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let now = Instant::now();
+        if !slot.checked_intro.replace(true) && !CLAIMED.swap(true, std::sync::atomic::Ordering::Relaxed) && !reduced {
+            // The splash wake already drives redraws while the image decodes.
+            let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+            let image = cache.load(&include_bytes!("../../../assets/code-awakening.gif")[..]);
+            slot.intro.replace(Some(Self { image, requested: now, started: None }));
+        }
+        let mut active = slot.intro.borrow_mut();
+        let intro = active.as_mut()?;
+        if intro.image.is_ready() && intro.started.is_none() {
+            intro.started = Some(clock);
+        }
+        let elapsed = clock - intro.started.unwrap_or(clock);
+        let opacity = ((Self::END - elapsed) / 0.22).clamp(0.0, 1.0) as f32;
+        Some(el().key("xiaoxiong-code-awakening")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .paint_order(100).fill(Color::srgb(0x10132b))
+            .pixels_fit(intro.image.pixels(), rune::SurfaceFit::Fit)
+            .opacity(opacity).opacity_motion(Anim::INSTANT).transition(Transition::none())
+            .a11y_hidden().inert())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -302,7 +341,7 @@ impl Splash {
     /// True once the boot splash has settled into [`State::Revealed`].
     #[inline]
     pub(crate) fn is_revealed(&self) -> bool {
-        self.state.get() == State::Revealed
+        self.state.get() == State::Revealed && self.intro.borrow().is_none()
     }
 }
 
@@ -354,6 +393,10 @@ pub(crate) fn on_ready(s: &mut App, tx: &mut Tx) {
     let Some(slot) = s.kernel.slots.try_untracked(&SPLASH) else {
         return;
     };
+    if slot.intro.borrow().is_some() {
+        arm_wake(slot, DRAW_STEP_INTERVAL, tx);
+        return;
+    }
     let state = slot.state.get();
     let now = Instant::now();
     let reduced_motion = s.effective_reduced_motion_now();
@@ -458,6 +501,30 @@ pub(crate) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let Some(slot) = s.kernel.slots.try_untracked(&SPLASH) else {
         return false;
     };
+    if slot.intro.borrow().is_some() {
+        let now = Instant::now();
+        let finished = slot.intro.borrow().as_ref().is_some_and(|i| {
+            i.image.error().is_some() || match i.started {
+                Some(start) => *s.clock - start >= Intro::END,
+                None => now.saturating_duration_since(i.requested) > Duration::from_millis(600),
+            }
+        });
+        if finished || s.effective_reduced_motion_now() {
+            slot.intro.take();
+            disarm_wake(slot, tx);
+        } else {
+            // Rune advances GIF frames itself. Only rebuild the overlay for decoding and fading.
+            if let Some(start) = slot.intro.borrow().as_ref().and_then(|i| i.started) {
+                let until_fade = Intro::END - 0.22 - (*s.clock - start);
+                if until_fade > 0.0 {
+                    arm_wake(slot, Duration::from_secs_f64(until_fade), tx);
+                    return false;
+                }
+            }
+            arm_wake(slot, DRAW_STEP_INTERVAL, tx);
+        }
+        return true;
+    }
     let current = slot.state.get();
     if current == State::Revealed {
         disarm_wake(slot, tx);
@@ -583,6 +650,13 @@ fn wordmark_shape(color: Color, progress: f32) -> Shape {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn view(s: &App, p: &Pal, cx: &Cx<App>, safe: [f32; 4], reduced_motion: bool) -> Option<El> {
     let slot = s.kernel.slots.try_untracked(&SPLASH)?;
+    if option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.labubu.xiaoxiong.opencode") {
+        slot.state.set(State::Revealed);
+        if s.window.is_settings() || (crate::headless() && !crate::flag("--preview-intro")) {
+            return None;
+        }
+        return Intro::view(slot, reduced_motion, *s.clock);
+    }
     let now = Instant::now();
     let mut state = slot.state.get();
     if state == State::Booting {

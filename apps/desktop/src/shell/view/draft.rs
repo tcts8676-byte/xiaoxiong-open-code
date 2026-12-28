@@ -164,6 +164,9 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         } else {
             composer(s, p).max_w(880.0)
         };
+        let primary = if missing || egg { primary } else {
+            super::mascot::beside(s, p, primary, None, 880.0)
+        };
         let location_inputs = (
             super::shell_region_stamp(p),
             super::project_servers_stamp(),

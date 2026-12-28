@@ -4,24 +4,12 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use opencode_kit::model::{SessionInfo, Transcript};
-use opencode_plugin_runtime::i18n::number as format_number;
-use opencode_plugin_runtime::ui_nodes::ring_icons;
-use opencode_plugin_spec::{NumberFormat, NumberNotation, NumberStyle};
-use opencode_ui::odometer::odometer_end;
-use opencode_ui::virtual_key::with_prefixed_key;
-use rune::{Align, El, Side, TextStyle, Tx, el, icon, row, text};
-
+use rune::{Align, Side, Tx};
 use crate::App;
-use crate::palette::Pal;
 use crate::plugin_host::services::session::{UsageLookup, usage_lookup_for};
 use crate::plugin_host::{Overlay, dormant, requests};
 
-use super::{native_enabled, plugin_message, scoped, with_colon_key};
-
-/// Ring icon dimensions for `ProgressCircle` in `compact` appearance (`ui_nodes.rs:694-700`).
-const RING_VIEW: f32 = 14.0;
-const RING_STROKE: f32 = 1.5;
-const RING_SIZE: f32 = 16.0;
+use super::{native_enabled, with_colon_key};
 
 /// Header context meter reading: an empty session (`Zero`), a compacted session awaiting the
 /// next provider reply (`Unmeasured`), or a provider-reported step (`Measured`).
@@ -50,20 +38,16 @@ struct ContextUsage {
     show_cost: bool,
 }
 
-/// Single-pass per-frame snapshot of the native `context` usage ring's stamp and metrics,
-/// shared between `session_body`, `header_with_context`, and `context_button` so `context_usage`
-/// runs once per frame rather than three times.
+/// Invalidate session chrome when the usage or context popover changes.
 #[derive(Clone, Copy)]
 pub(crate) struct ContextSnapshot {
     pub(crate) stamp: u64,
-    usage: Option<ContextUsage>,
-    open: bool,
 }
 
 /// Computes [`ContextSnapshot`] without subscribing to raw `Tracked<Vec<SessionInfo>>`.
 /// Unrelated background `session.usage.updated` ticks leave `stamp` invariant.
 pub(crate) fn context_snapshot(s: &App, sid: &str, t: Option<&Transcript>) -> ContextSnapshot {
-    let empty = |stamp| ContextSnapshot { stamp, usage: None, open: false };
+    let empty = |stamp| ContextSnapshot { stamp };
     if !native_enabled(s, "context") {
         return empty(0);
     }
@@ -74,7 +58,7 @@ pub(crate) fn context_snapshot(s: &App, sid: &str, t: Option<&Transcript>) -> Co
     let open = rune::Tracked::untracked(&s.plugins).overlay.popover_open("context", "usage");
     let mut h = std::hash::DefaultHasher::new();
     (3u8, info.id.as_str(), usage.reading, usage.cost.to_bits(), usage.show_cost, open).hash(&mut h);
-    ContextSnapshot { stamp: h.finish(), usage: Some(usage), open }
+    ContextSnapshot { stamp: h.finish() }
 }
 
 fn context_usage(s: &App, info: &SessionInfo, t: Option<&Transcript>) -> ContextUsage {
@@ -136,154 +120,20 @@ fn context_usage(s: &App, info: &SessionInfo, t: Option<&Transcript>) -> Context
     ContextUsage { reading, cost, show_cost }
 }
 
-pub(super) fn context_button(
-    s: &App,
-    p: &Pal,
-    info: &SessionInfo,
-    t: Option<&Transcript>,
-    compact: bool,
-    scope: &str,
-    precomputed: Option<ContextSnapshot>,
-) -> Option<El> {
-    // Match `Sessions.Get(sid)`: hidden for offline tab-saved placeholder sessions not in `s.sessions`.
-    let info = s.session_untracked(info.id.as_str())?;
-    let sid = info.id.as_str();
-    if sid.is_empty() {
-        return None;
-    }
-
-    let snap = precomputed.unwrap_or_else(|| context_snapshot(s, sid, t));
-    let (usage, popover_open) = (snap.usage?, snap.open);
-    let lang = opencode_i18n::locale().id();
-    let open = if compact { popover_open } else { s.side_tab_visible("context:main") };
-    let inputs = (
-        (p.theme, p.generation, p.dark, p.forced),
-        lang,
-        sid,
-        compact,
-        open,
-        usage.reading,
-        usage.cost.to_bits(),
-        usage.show_cost,
-        crate::plugin_host::scope_epoch(crate::plugin_host::SurfaceScope::Header),
-        rune::Tracked::untracked(&s.plugins).half("context").map(|h| h.epoch.get()),
-    );
-    let build = |region_key: &str| -> El {
-        rune::region_with(region_key, inputs, || {
-            let percent = match usage.reading {
-                MeterReading::Measured { percent, .. } => percent.unwrap_or(0),
-                MeterReading::Zero | MeterReading::Unmeasured => 0,
-            };
-            let circle = compact_progress_circle(p, percent);
-            let btn_key = scoped(scope, "context-usage");
-            let label = if compact {
-                plugin_message(s, "context", lang, "usage.view", "View context usage")
-            } else {
-                plugin_message(s, "context", lang, "usage.toggle", "Toggle session context")
-            };
-            let tokens_text = usage.reading.total().map(|total| {
-                format_number(total as f64, &NumberFormat { notation: Some(NumberNotation::Compact), ..Default::default() })
-            });
-            let cost_text = (usage.show_cost || !compact).then(|| {
-                format_number(usage.cost, &NumberFormat { style: Some(NumberStyle::Currency), ..Default::default() })
-            });
-            let mut spoken = label.as_ref().to_owned();
-            if let Some(tok) = tokens_text.as_deref() {
-                spoken.push_str(", ");
-                spoken.push_str(tok);
-                if let MeterReading::Measured { percent: Some(pct), .. } = usage.reading {
-                    spoken.push_str(&format!(", {pct}%"));
-                }
-            }
-            if usage.show_cost && let Some(cost) = cost_text.as_deref() {
-                spoken.push_str(", ");
-                spoken.push_str(cost);
-            }
-
-            if compact {
-                let anchor_key = btn_key.clone();
-                let mut btn = row()
-                    .key(btn_key)
-                    .role("button")
-                    .expanded(open)
-                    .h(28.0)
-                    .px(6.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(6.0)
-                    .hover(p.hover)
-                    .press(p.pressed)
-                    .label(spoken)
-                    .help(label.as_ref())
-                    .on_press(move |s: &mut App, tx: &mut Tx| toggle_context_popover(s, &anchor_key, tx))
-                    .child(circle);
-                if open {
-                    btn = btn.fill(p.pressed);
-                }
-                let inner = row().key(scoped(scope, "session-header-context")).center_y().child(btn);
-                return if scope.is_empty() { row().center_y().child(inner) } else { inner };
-            }
-
-            let cost_text = cost_text.unwrap_or_default();
-            // Count sits in a `button-v2`, which sets figures at one width (`button.css:21`).
-            let metric_font = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04).features("\"tnum\"");
-            // Light-mode `faint` drops to ~3.1:1 on white; lift metric digits to `muted` (`ui_nodes.rs:311`).
-            let faint_digit = if !p.dark { p.muted } else { p.faint };
-            let mut btn = row()
-                .key(btn_key)
-                .role("button")
-                .expanded(open)
-                .h(28.0)
-                .px(6.0)
-                .gap(8.0)
-                .center_y()
-                .radius(6.0)
-                .hover(p.hover)
-                .press(p.pressed)
-                .label(spoken)
-                .help(label.as_ref())
-                .on_press(toggle_context_panel)
-                .child(circle);
-
-            let tokens_el = match (usage.reading.total(), tokens_text) {
-                (Some(total), Some(tokens_text)) => odometer_end(
-                    scoped(scope, &format!("header-ctx-{sid}")),
-                    tokens_text,
-                    total as f64,
-                    metric_font,
-                    faint_digit,
-                ),
-                _ => text("\u{2014}")
-                    .key(scoped(scope, &format!("header-ctx-unmeasured-{sid}")))
-                    .font(metric_font)
-                    .color(faint_digit),
-            };
-            btn = btn.child(tokens_el.a11y_hidden());
-
-            if usage.show_cost {
-                let cost_val = (usage.cost * 100.0).round();
-                let cost_key = scoped(scope, &format!("header-cost-{sid}"));
-                let cost = odometer_end(cost_key, cost_text, cost_val, metric_font, faint_digit);
-                // A faint dot between the count and the cost.
-                let dot_font = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-                let dot = text("\u{00b7}").font(dot_font).color(p.faint);
-                btn = btn.child(el().w(6.0).center().a11y_hidden().child(dot)).child(cost.a11y_hidden());
-            }
-
-            let inner = row().key(scoped(scope, "session-header-context")).center_y().child(btn);
-            if scope.is_empty() { row().center_y().child(inner) } else { inner }
-        })
+pub(crate) fn meter(s: &App, sid: &str, transcript: Option<&Transcript>) -> (Option<u64>, Option<u32>, f64) {
+    let Some(info) = s.session_untracked(sid) else { return (None, None, 0.0) };
+    let usage = context_usage(s, info, transcript);
+    let percent = match usage.reading {
+        MeterReading::Zero => Some(0),
+        MeterReading::Unmeasured => None,
+        MeterReading::Measured { percent, .. } => percent,
     };
-    Some(if scope.is_empty() {
-        with_prefixed_key("session-header-ctx-", sid, build)
-    } else {
-        build(&scoped(scope, "session-header-context"))
-    })
+    (usage.reading.total(), percent, usage.cost)
 }
 
 /// Toggles the `context:main` side panel (waking and validating `context` before opening so a
 /// failed or deferred wake never opens an empty tab, and resolving `panel_root` for subagents).
-fn toggle_context_panel(app: &mut App, tx: &mut Tx) {
+pub(crate) fn toggle_context_panel(app: &mut App, tx: &mut Tx) {
     let Some(session) = app.active_session_id().map(str::to_owned) else { return };
     let root = app.panel_root(&session).to_owned();
     let key = "context:main";
@@ -319,7 +169,7 @@ fn toggle_context_panel(app: &mut App, tx: &mut Tx) {
 }
 
 /// Toggles the compact `context` `"usage"` popover, waking the `context` VM synchronously on open.
-fn toggle_context_popover(app: &mut App, anchor: &str, tx: &mut Tx) {
+pub(crate) fn toggle_context_popover(app: &mut App, anchor: &str, tx: &mut Tx) {
     if app.plugins.overlay.popover_open("context", "usage") {
         requests::close_popover(app, tx);
         return;
@@ -346,7 +196,7 @@ fn toggle_context_popover(app: &mut App, anchor: &str, tx: &mut Tx) {
         anchor: anchor.to_owned(),
         point: None,
         offset: 0.0,
-        side: Side::Bottom,
+        side: Side::Top,
         align: Align::End,
         gap: 4.0,
         data: rune_psychoscript::Data::Nil,
@@ -355,19 +205,4 @@ fn toggle_context_popover(app: &mut App, anchor: &str, tx: &mut Tx) {
     };
     crate::popover::motion::opening(&app.diag.knobs, tx);
     crate::plugin_host::bump_scope(crate::plugin_host::SurfaceScope::Header);
-}
-
-/// Compact 16 px `ProgressCircle` (`view: 14`, `stroke: 1.5`, `pal.q.layer4` track + `pal.icon`
-/// arc), sharing `opencode_plugin_runtime::ui_nodes::ring_icons`'s ephemeral icon cache.
-fn compact_progress_circle(p: &Pal, percent: u32) -> El {
-    let (track, arc) = ring_icons(RING_VIEW, RING_STROKE, percent.min(100));
-    let place = |e: El| e.pin(Some(0.0), Some(0.0), None, None);
-    let mut out = el().size(RING_SIZE, RING_SIZE);
-    if let Some(track) = track {
-        out = out.child(place(icon(track, RING_SIZE).color(p.q.layer4)));
-    }
-    if let Some(arc) = arc {
-        out = out.child(place(icon(arc, RING_SIZE).color(p.icon)));
-    }
-    out
 }

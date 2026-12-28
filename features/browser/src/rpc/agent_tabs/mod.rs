@@ -387,7 +387,7 @@ fn reap_session_tabs(
     }
 
     if closed > 0 {
-        opencode_kernel::diag_eprintln!("agent pages closed: {closed} page(s) after the agent finished");
+        eprintln!("agent pages closed: {closed} page(s) after the agent finished");
         let wake = {
             let st = app.rpc_mut();
             if st.sessions.contains_key(&key) {

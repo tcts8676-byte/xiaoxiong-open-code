@@ -2,8 +2,6 @@
 //! project's avatar and name as a button that opens the location card: the project (back to it
 //! on Home), its workspace, the branch, the folder, and Edit project.
 
-use std::borrow::Cow;
-
 use crate::popup::MenuButton as _;
 use opencode_ui::focus::FocusExt;
 use rune::{El, TextStyle, Tx, row, text};
@@ -31,8 +29,8 @@ pub fn trigger(s: &App, p: &Pal, project: Option<&opencode_kit::model::Project>,
     let projectless = name.is_none();
     let name = name.unwrap_or_else(|| opencode_i18n::t!("navigation.section.noProject"));
     let label = match worktree {
-        Some(w) => Cow::Owned([name, " / ", w].concat()),
-        None => Cow::Borrowed(name),
+        Some(w) => [name, " / ", w].concat(),
+        None => name.to_owned(),
     };
     let badge = if projectless {
         rune::icon(&ic::FOLDER, 16.0).color(ink).group_color(p.text)
@@ -42,6 +40,7 @@ pub fn trigger(s: &App, p: &Pal, project: Option<&opencode_kit::model::Project>,
     let mut t = row()
         .key(TRIGGER)
         .role("button")
+        .label(label.clone())
         .expanded(open)
         .h(28.0)
         .px(6.0)
@@ -55,7 +54,7 @@ pub fn trigger(s: &App, p: &Pal, project: Option<&opencode_kit::model::Project>,
         .menu_button(TRIGGER, |s: &mut App, tx: &mut Tx| super::location_card::open_card(s, tx))
         .child(crumb(badge.key("location-icon"), launch, 0));
     if !projectless && collapse < 2 {
-        t = t.child(crumb(text(name).key("location-project").font(LABEL).color(ink).group_color(p.text).single_line().dir(rune::Direction::Auto), launch, 1));
+        t = t.child(crumb(text(name.to_owned()).key("location-project").font(LABEL).color(ink).group_color(p.text).single_line().dir(rune::Direction::Auto), launch, 1));
     }
     if let Some(w) = worktree {
         // `SessionHeaderSeparator gap 0`: the trigger's own gap each side, less the glyph's bearing.
@@ -63,18 +62,16 @@ pub fn trigger(s: &App, p: &Pal, project: Option<&opencode_kit::model::Project>,
             .child(crumb(text("/").key("location-worktree-slash").font(TextStyle::new(13.0, 440.0).lh(16.0)).color(p.icon_faint).mx(-0.5), launch, 2))
             .child(crumb(rune::icon(&ic::OUTLINE_WORKTREE, 16.0).key("location-worktree-icon").color(p.icon_muted), launch, 2));
         if collapse < 1 {
-            t = t.child(crumb(text(w).key("location-worktree").font(LABEL).color(ink).group_color(p.text).single_line().dir(rune::Direction::Auto), launch, 2));
+            t = t.child(crumb(text(w.to_owned()).key("location-worktree").font(LABEL).color(ink).group_color(p.text).single_line().dir(rune::Direction::Auto), launch, 2));
         }
     }
     // `session-identity-header.tsx:229,234`: `data-[expanded]:bg-v2-overlay-simple-overlay-hover`,
     // and the location tooltip opens only when the trigger is collapsed (`collapse() > 0`).
     if open {
-        t.label(label.into_owned()).fill(p.hover)
-    } else if projectless || collapse > 0 {
-        let t = t.label(&*label);
-        t.help(label.into_owned()).hover(p.hover).press(p.pressed)
+        t.fill(p.hover)
     } else {
-        t.label(label.into_owned()).hover(p.hover).press(p.pressed)
+        let t = if projectless || collapse > 0 { t.help(label) } else { t };
+        t.hover(p.hover).press(p.pressed)
     }
 }
 

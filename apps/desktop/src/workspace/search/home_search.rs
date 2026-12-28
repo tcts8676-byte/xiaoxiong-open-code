@@ -121,7 +121,6 @@ impl HomeSearchHost for App {
         self.find_sessions(scope, query, limit)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn fulltext_home_rows(&self) -> &[crate::fulltext::Row] {
         self.fulltext_rows(crate::fulltext::Surface::Home)
     }
@@ -291,11 +290,11 @@ impl App {
         }
     }
 
-    pub fn home_search_active(&self, results: &[&SessionInfo]) -> Option<usize> {
+    pub fn home_search_active(&self, ids: &[String]) -> Option<String> {
         #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-        { (split::eager_module().home_search_active)(self, results) }
+        { (split::eager_module().home_search_active)(self, ids) }
         #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-        split::lazy::ready_tracked(self).and_then(|m| (m.home_search_active)(self, results))
+        split::lazy::ready_tracked(self).and_then(|m| (m.home_search_active)(self, ids))
     }
 
     pub fn home_search_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {

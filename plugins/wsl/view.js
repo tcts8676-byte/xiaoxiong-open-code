@@ -219,7 +219,7 @@ function mainView(env, v, m) {
         },
     };
     if (pb.width !== null && pb.width !== undefined) {
-        primaryProps.minW = pb.width;
+        primaryProps.w = pb.width;
     }
     const primary = ui.button(primaryProps);
     const cancel = ui.button({
@@ -298,7 +298,7 @@ function catalogView(env, v, m) {
         variant: installing ? "neutral" : "contrast",
         loading: installing,
         disabled: !installing && (m.busy || m.catalogTarget == null),
-        minW: 99,
+        w: 99,
         onPress: () => {
             const now = c.model();
             c.dispatch({ type: "catalog.install.requested", distro: now.catalogTarget, busy: now.busy });

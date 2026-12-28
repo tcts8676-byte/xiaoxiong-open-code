@@ -17,7 +17,6 @@ mod stub {
         false
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     impl App {
         pub(crate) fn install_cli(&mut self) {}
     }

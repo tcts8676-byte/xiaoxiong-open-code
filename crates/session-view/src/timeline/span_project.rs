@@ -171,7 +171,7 @@ pub(super) fn project_inner(
                         !open.reply_emitted,
                     );
                     out.push(RowSpec {
-                        key: ["d-", a.id.as_str()].concat(),
+                        key: format!("d-{}", a.id),
                         content: RowContent::TurnDivider(Run::default()),
                         streaming: false,
                     });
@@ -203,14 +203,14 @@ pub(super) fn project_inner(
                         let reply_head = open.can_reply && !open.reply_emitted;
                         open.reply_emitted |= reply_head;
                         out.push(RowSpec {
-                            key: ["e-", n.id.as_str()].concat(),
+                            key: format!("e-{}", n.id),
                             content: RowContent::Error { message: mi, pt: 24.0, reply_head },
                             streaming: false,
                         });
                     }
                     if let Some((from, files)) = diff {
                         out.push(RowSpec {
-                            key: ["td-", n.id.as_str()].concat(),
+                            key: format!("td-{}", n.id),
                             content: RowContent::TurnDiff {
                                 from: from.into_boxed_str(),
                                 detail: Box::new(TurnDiffDetail {
@@ -256,7 +256,7 @@ pub(super) fn project_inner(
                             rhythm::NOTICE_PT
                         };
                         out.push(RowSpec {
-                            key: ["n-", n.id.as_str()].concat(),
+                            key: format!("n-{}", n.id),
                             content: RowContent::Notice {
                                 message: mi as u32,
                                 alongside: None,
@@ -277,7 +277,7 @@ pub(super) fn project_inner(
                         rhythm::NOTICE_PT
                     };
                     out.push(RowSpec {
-                        key: ["n-", n.id.as_str()].concat(),
+                        key: format!("n-{}", n.id),
                         content: RowContent::Notice {
                             message: mi as u32,
                             alongside: None,
@@ -506,7 +506,7 @@ pub(super) fn project_inner(
             out.pending.insert(
                 at,
                 RowSpec {
-                    key: ["tail-", &open.turn].concat(),
+                    key: format!("tail-{}", open.turn),
                     content: RowContent::TurnTail {
                         reply: open.reply.map(MsgIx::get_u32),
                         anchor: last_ix.get_u32(),
@@ -555,7 +555,7 @@ pub(super) fn project_inner(
     }
     if let Some(id) = inp.queued {
         out.push(RowSpec {
-            key: ["cmpq-", id].concat(),
+            key: format!("cmpq-{id}"),
             content: RowContent::CompactionQueued(Run::default()),
             streaming: false,
         });
@@ -581,7 +581,7 @@ pub(super) fn project_inner(
             || !super::super::attachments::any(&item.id)
         {
             out.push(RowSpec {
-                key: ["u-", item.id.as_str()].concat(),
+                key: format!("u-{}", item.id),
                 content: RowContent::Pending {
                     id: item.id.clone(),
                     above,
@@ -595,7 +595,7 @@ pub(super) fn project_inner(
     }
     if !pending.is_empty() {
         out.push(RowSpec {
-            key: ["pending-footer-", t.session.as_str()].concat(),
+            key: format!("pending-footer-{}", t.session),
             content: RowContent::PendingFooter,
             streaming: false,
         });
@@ -639,7 +639,7 @@ fn seal(
     out.pending.insert(
         at,
         RowSpec {
-            key: ["tail-", &open.turn].concat(),
+            key: format!("tail-{}", open.turn),
             content: RowContent::TurnFooter {
                 reply: open.reply.map(MsgIx::get_u32),
                 anchor,

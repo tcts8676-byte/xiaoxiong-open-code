@@ -173,14 +173,9 @@ fn prepare_mentions(
 /// code blocks or table pipes, keeping narrow-pane table and code-overflow sizing accurate
 /// without subscribing ordinary bubbles to pane resize drags.
 #[inline]
-pub(crate) fn block_viewport<S: TimelineHost>(s: &S, session: &str, live: bool) -> f32 {
+pub(crate) fn block_viewport<S: TimelineHost>(s: &S, session: &str) -> f32 {
     let sid = (!session.is_empty()).then_some(session);
-    let w = if live {
-        crate::genui::table_width_for(s, sid)
-    } else {
-        crate::genui::block_width_for(s, sid)
-    };
-    w + crate::style::sides()
+    crate::genui::block_width_for(s, sid) + crate::style::sides()
 }
 
 struct MemoAuxHost<'a> {
@@ -259,7 +254,7 @@ fn memo_aux_with<S: TimelineHost>(
             code_links_version: &|| s.code_links_version(session),
             diagram_open_id: &|| s.diagrams().open_id(),
             media_store: &|| s.media_store(),
-            block_viewport: &|| block_viewport(s, session, scan.has_pipe()),
+            block_viewport: &|| block_viewport(s, session),
         },
         hidden_diagram,
     )

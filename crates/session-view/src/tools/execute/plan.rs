@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
 
@@ -87,7 +88,7 @@ const INITIAL_RING_CAP: usize = 64;
 #[derive(Default)]
 struct CallRing<'a> {
     hidden: usize,
-    visible: Vec<RawCall<'a>>,
+    visible: VecDeque<RawCall<'a>>,
 }
 
 struct ToolCallsSeed(usize);
@@ -109,8 +110,7 @@ impl<'de> Visitor<'de> for ToolCallsSeed {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let limit = self.0;
-        let mut visible = Vec::with_capacity(limit.min(INITIAL_RING_CAP));
-        let mut head = 0usize;
+        let mut visible = VecDeque::with_capacity(limit.min(INITIAL_RING_CAP));
         let mut hidden = 0usize;
         while let Some(call) = seq.next_element::<RawCall<'de>>()? {
             if call.tool.is_none() {
@@ -121,18 +121,10 @@ impl<'de> Visitor<'de> for ToolCallsSeed {
                 continue;
             }
             if visible.len() == limit {
-                visible[head] = call;
-                head += 1;
-                if head == limit {
-                    head = 0;
-                }
+                visible.pop_front();
                 hidden += 1;
-            } else {
-                visible.push(call);
             }
-        }
-        if head > 0 {
-            visible.rotate_left(head);
+            visible.push_back(call);
         }
         Ok(CallRing { hidden, visible })
     }
@@ -209,7 +201,7 @@ const FLAT_CALLS_MAX_BYTES: usize = 2 << 20;
 type PlanKey = (Box<str>, u64, usize);
 
 thread_local! {
-    static FLAT_CALLS_CACHE: RefCell<Vec<(PlanKey, usize, Rc<FlatCallsPlan>)>> = const { RefCell::new(Vec::new()) };
+    static FLAT_CALLS_CACHE: RefCell<VecDeque<(PlanKey, usize, Rc<FlatCallsPlan>)>> = const { RefCell::new(VecDeque::new()) };
     static FLAT_CALLS_REST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

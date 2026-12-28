@@ -7,14 +7,11 @@
 //! a step again, the turn's tail says what failed and counts down to the next attempt in place
 //! (`timeline::tail`, from [`retry_copy_for`]).
 
-use std::borrow::Cow;
-
 use opencode_kit::model::{
     Assistant, GoActionKind, GoFundingSource, GoProduct, GoReason, GoWindow, Message, Notice, NoticeKind,
     Retry, StepError, capitalize, decode_go_refusal, effort_label, has_raw_go_action,
     is_default_effort, parse_iso_ms,
 };
-use opencode_ui::virtual_key::with_prefixed_key;
 use rune::{El, Link, LinkPaint, LocalTime, Span, Tx, col, icon, row, text};
 
 use crate::TimelineHost;
@@ -167,8 +164,7 @@ fn titled(p: &Pal, message: &str) -> El {
 
 fn mark(p: &Pal) -> El {
     // On the first line's middle, as `items-start` puts it beside 16 pt lines.
-    // Decorative: the row's alert already carries the message, so screen readers skip the mark.
-    icon(&rune_theme_opencode::icons::OUTLINE_HEXAGONAL_WARNING, 16.0).key("mark").color(p.danger).a11y_hidden()
+    icon(&rune_theme_opencode::icons::OUTLINE_HEXAGONAL_WARNING, 16.0).key("mark").color(p.danger)
 }
 
 const SWITCH_MODEL_HREF: &str = "switch-model";
@@ -606,7 +602,7 @@ pub fn grouped_notice<S: TimelineHost>(s: &S, p: &Pal, n: &Notice) -> El {
     { crate::compaction::split_bridge::grouped_notice(s, p, n) }
 }
 pub(crate) fn grouped_notice_impl<S: TimelineHost>(s: &S, p: &Pal, n: &Notice) -> El {
-    with_prefixed_key("notice-", &n.id, |key| crate::activity::notice_glyph::classic(s, p, session_of(s), n, key))
+    crate::activity::notice_glyph::classic(s, p, session_of(s), n, &format!("notice-{}", n.id))
 }
 
 /// Like [`notice`], supporting paired agent+model switch dividers (`alongside`) and multi-switch
@@ -620,7 +616,7 @@ pub fn notice_with<S: TimelineHost>(
     from: Option<&Notice>,
     run: crate::compaction::Run,
 ) -> El {
-    with_prefixed_key("n-", &n.id, |key| notice_in_row(s, p, key, n, alongside, from, run))
+    notice_in_row(s, p, &format!("n-{}", n.id), n, alongside, from, run)
 }
 
 pub(crate) fn notice_in_row<S: TimelineHost>(
@@ -647,7 +643,7 @@ pub(crate) fn notice_in_row_impl<S: TimelineHost>(
                 .shrink()
                 .min_w(0.0)
                 .child(text(opencode_i18n::t!("ui.sessionTimeline.notice.movedTo")).key("label").font(UI).color(p.faint))
-                .child(text(directory.as_str()).key("value").font(UI).color(p.faint).truncate_fade().shrink().min_w(0.0));
+                .child(text(directory.clone()).key("value").font(UI).color(p.faint).truncate_fade().shrink().min_w(0.0));
             crate::compaction::divider_of(s, p, words, run)
         }
         // Background work reporting back is an event (`noticeEvent`): a subagent's a row of its
@@ -685,10 +681,6 @@ pub(crate) fn notice_in_row_impl<S: TimelineHost>(
     }
 }
 
-fn faint(p: &Pal, key: &'static str, words: impl rune::IntoTextStr) -> El {
-    text(words).key(key).font(UI).color(p.faint).truncate_fade().shrink().min_w(0.0)
-}
-
 #[inline(never)]
 fn switched_divider_inner(
     p: &Pal,
@@ -710,6 +702,7 @@ fn switched_divider_inner(
     });
     let lead = agent.map(|a| opencode_i18n::t!("ui.timeline.notice.agentSwitched", agent = capitalize(a)));
     let dot = |key: &'static str| rune::el().key(key).size(2.25, 2.25).radius(2.0).fill(p.faint);
+    let faint = |key: &'static str, words: String| text(words).key(key).font(UI).color(p.faint).truncate_fade().shrink().min_w(0.0);
     let Some((model, own_previous)) = model else {
         let words = text(lead.unwrap_or_default()).key("label").font(UI).color(p.faint);
         return crate::compaction::divider_of_inner(p, words, run);
@@ -717,7 +710,7 @@ fn switched_divider_inner(
     let (lead_text, label, variant) = if let Some(lead) = lead {
         (
             Some(lead),
-            Cow::Owned(model_name(model)),
+            model_name(model),
             Some(model.variant.as_str()).filter(|v| !v.is_empty() && *v != "default"),
         )
     } else {
@@ -735,20 +728,20 @@ fn switched_divider_inner(
         };
         let (label, variant) = if variant_only {
             let label = if is_default_effort(&model.variant) {
-                Cow::Borrowed(opencode_i18n::t!("rune.notice.effortDefault"))
+                opencode_i18n::t!("rune.notice.effortDefault").to_owned()
             } else {
-                Cow::Owned(opencode_i18n::t!("rune.notice.effortSwitched", effort = effort_label(&model.variant)))
+                opencode_i18n::t!("rune.notice.effortSwitched", effort = effort_label(&model.variant))
             };
             (label, None)
         } else if let Some(speed) = speed_switch {
             let label = match speed {
-                Some(id) => Cow::Owned(opencode_i18n::t!("ui.sessionTimeline.notice.speedSwitched", speed = id)),
-                None => Cow::Borrowed(opencode_i18n::t!("ui.sessionTimeline.notice.speedStandard")),
+                Some(id) => opencode_i18n::t!("ui.sessionTimeline.notice.speedSwitched", speed = id),
+                None => opencode_i18n::t!("ui.sessionTimeline.notice.speedStandard").to_owned(),
             };
             (label, None)
         } else {
             (
-                Cow::Owned(opencode_i18n::t!("ui.sessionTimeline.notice.modelSwitched", model = model_name(model))),
+                opencode_i18n::t!("ui.sessionTimeline.notice.modelSwitched", model = model_name(model)),
                 Some(model.variant.as_str()).filter(|v| !v.is_empty() && *v != "default"),
             )
         };
@@ -758,7 +751,7 @@ fn switched_divider_inner(
     if let Some(lead) = lead_text {
         words = words.child(text(lead).key("lead").font(UI).color(p.faint)).child(dot("lead-dot"));
     }
-    words = words.child(faint(p, "label", label));
+    words = words.child(faint("label", label));
     if let Some(v) = variant {
         words = words.child(dot("dot")).child(text(effort_label(v)).key("variant").font(UI).color(p.faint));
     }

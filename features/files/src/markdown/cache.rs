@@ -237,27 +237,6 @@ impl DocRecall {
         self.step_anchor(AnchorEvent::Mount)
     }
 
-    fn on_unmount(&self) {
-        if self.anchor.get() != AnchorState::Mounted {
-            return;
-        }
-        let saved = self.capture_saved_scroll();
-        self.step_anchor(AnchorEvent::Unmounted(saved));
-    }
-
-    fn parked_scroll(&self) -> Option<SavedScroll> {
-        match self.anchor.get() {
-            AnchorState::Parked(saved) => Some(saved),
-            AnchorState::Top | AnchorState::Mounted => None,
-        }
-    }
-
-    fn seed_parked(&self, saved: SavedScroll) {
-        if self.anchor.get() == AnchorState::Top {
-            self.anchor.set(AnchorState::Parked(saved));
-        }
-    }
-
     pub(super) fn note_explicit_seek(&self) {
         self.step_anchor(AnchorEvent::ExplicitSeek);
     }
@@ -424,16 +403,14 @@ impl DocRecall {
         if !scrolled_y.is_finite() || scrolled_y <= 0.5 {
             return None;
         }
-        let (vis_a, vis_b) = self.visible.get();
         let rows = self.rows.borrow();
-        if vis_a == 0
-            && let Some(m0) = rows.get(&0)
-        {
+        if let Some(m0) = rows.get(&0) {
             let (y0, h0) = m0.yh.get();
             if h0 > 0.0 && y0 >= vy {
                 return Some(SavedScroll::OffsetY(scrolled_y));
             }
         }
+        let (vis_a, vis_b) = self.visible.get();
         let anchor = (vis_a..vis_b).find_map(|row| {
             let (ry, rh) = rows.get(&row)?.yh.get();
             (rh > 0.0 && ry + rh > vy + 0.5).then_some(SavedScroll::RowAnchor {
@@ -477,7 +454,8 @@ pub(super) struct MountGuard {
 
 impl Drop for MountGuard {
     fn drop(&mut self) {
-        self.recall.on_unmount();
+        let saved = self.recall.capture_saved_scroll();
+        self.recall.step_anchor(AnchorEvent::Unmounted(saved));
     }
 }
 
@@ -658,13 +636,7 @@ mod recall_ops {
 
     impl<H: 'static> RecallOps for Wire<H> {
         fn wire_mount(&self, viewport: El, recall: Rc<DocRecall>, skey: String, vdoc: Rc<VirtualDoc>) -> El {
-            let recall_unmount = Rc::clone(&recall);
-            viewport
-                .on_mount(move |_: &mut H, tx: &mut Tx| apply_mount_recall(&recall, &skey, &vdoc, tx))
-                .on_unmount(move |_: &mut H, tx: &mut Tx| {
-                    recall_unmount.on_unmount();
-                    tx.live_only();
-                })
+            viewport.on_mount(move |_: &mut H, tx: &mut Tx| apply_mount_recall(&recall, &skey, &vdoc, tx))
         }
 
         fn wire_drawn(&self, scroller: El, recall: Rc<DocRecall>, skey: String, frame: ReadFrame) -> El {

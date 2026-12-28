@@ -76,9 +76,8 @@ thread_local! {
     static RENDERING_EMBEDS: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
 }
 
-/// RAII guard recording which embed `tab_id`s an auxiliary `window:` surface rendered (only
-/// committed when the render script actually ran; main-window surfaces track mounts via
-/// `El::on_mount` / `El::on_unmount` so inner memo hits cannot clear live embeds).
+/// RAII guard recording which embed `tab_id`s a plugin surface rendered (only committed when the
+/// render script actually ran, preserving cached surfaces on memo hits).
 #[cfg(not(target_arch = "wasm32"))]
 pub struct EmbedSurfaceGuard {
     prev: Option<Option<Vec<u64>>>,
@@ -89,7 +88,7 @@ impl EmbedSurfaceGuard {
     fn finish_host(mut self, host: &dyn EmbedsHost, plugin_id: Rc<str>, surface: &str, executed: bool) {
         let prev = self.prev.take().flatten();
         let buffered = RENDERING_EMBEDS.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), prev));
-        if !executed || !surface.starts_with("window:") {
+        if !executed {
             return;
         }
         let tabs = buffered.unwrap_or_default();
@@ -293,7 +292,6 @@ fn run_effects(host: &mut dyn EmbedsHost, embed_id: &str, effects: Vec<EmbedEffe
                     ids.retain(|&x| x != tab_id);
                     !ids.is_empty()
                 });
-                embeds.remove_mounted_tab(tab_id);
                 host.close_tab(tab_id);
                 host.sync_visible_browser_tabs();
             }

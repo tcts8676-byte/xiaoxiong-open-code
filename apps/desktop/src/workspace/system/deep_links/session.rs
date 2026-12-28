@@ -15,12 +15,10 @@ use opencode_kit::client::Server;
 use opencode_kit::model::{SessionInfo, parse_session};
 #[cfg(not(target_arch = "wasm32"))]
 use opencode_kit::servers::ServerKey;
-#[cfg(not(target_arch = "wasm32"))]
 use rune::Tx;
 #[cfg(not(target_arch = "wasm32"))]
 use rune::time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::App;
 
 const MAX_SESSION_ID_LENGTH: usize = 256;
@@ -60,15 +58,11 @@ const SESSION_INDEX_MIN: usize = 16;
 
 /// Per-window explicit state machine for sequential cross-server session deep-link lookups
 /// (`openSession`, `packages/app/src/shell/deep-links/deep-links.tsx:101-148`, `opencode#67608`).
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct SessionLookups {
+    #[cfg(not(target_arch = "wasm32"))]
     state: LookupState,
 }
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Default)]
-pub(crate) struct SessionLookups;
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SessionLookups {
@@ -77,9 +71,10 @@ impl SessionLookups {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "perf-monitor"))]
+#[cfg(feature = "perf-monitor")]
 impl SessionLookups {
     pub(crate) fn estimated_bytes(&self) -> usize {
+        #[cfg(not(target_arch = "wasm32"))]
         if let LookupState::Probing { queued, .. } = &self.state {
             let mut total = queued.capacity().saturating_mul(size_of::<String>());
             for sid in queued {
@@ -87,14 +82,6 @@ impl SessionLookups {
             }
             return total;
         }
-        0
-    }
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "perf-monitor"))]
-impl SessionLookups {
-    #[inline]
-    pub(crate) const fn estimated_bytes(&self) -> usize {
         0
     }
 }
@@ -148,6 +135,11 @@ pub(super) fn open_session(s: &mut App, session_id: String, tx: &mut Tx) -> bool
         let rx = spawn_session_probe(s, id);
         s.kernel.slots.get_mut(&LOOKUPS).state = LookupState::Probing { rx, queued: VecDeque::new() };
     }
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn open_session(_: &mut App, _: String, _: &mut Tx) -> bool {
     false
 }
 
@@ -378,4 +370,9 @@ pub(super) fn poll_session_lookups(s: &mut App, tx: &mut Tx) -> bool {
             true
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn poll_session_lookups(_: &mut App, _: &mut Tx) -> bool {
+    false
 }

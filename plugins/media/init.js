@@ -58,7 +58,6 @@ module.exports = plugin.defineWindow((ctx) => {
         stopPlayback();
         state.pages = 1;
         state.scroll = 0;
-        Layout.ScrollSet("media-list", 0);
         reset();
     }
 
@@ -128,7 +127,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     const env = {
-        state, Layout, Server, Sessions, I18n, changed, reset, restart, page, total, kinds,
+        state, Server, Sessions, I18n, changed, reset, restart, page, total, kinds,
         App: ctx.GetService("App"),
         Audio: ctx.GetService("Audio"),
         Video: ctx.GetService("Video"),

@@ -8,6 +8,7 @@
 //! `session.updated` metadata ticks index `sessions` directly in O(1) per tab.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use opencode_kit::model::SessionInfo;
@@ -49,7 +50,7 @@ struct OpenTabsStampEntry {
 }
 
 thread_local! {
-    static STAMP_CACHE: RefCell<Vec<OpenTabsStampEntry>> = const { RefCell::new(Vec::new()) };
+    static STAMP_CACHE: RefCell<VecDeque<OpenTabsStampEntry>> = const { RefCell::new(VecDeque::new()) };
 }
 
 #[inline]
@@ -206,9 +207,9 @@ pub(super) fn open_tabs_sessions_stamp(s: &App, include_pins: bool) -> u64 {
             Some(i) => i,
             None => {
                 if entries.len() >= CAP {
-                    entries.remove(0);
+                    entries.pop_front();
                 }
-                entries.push(OpenTabsStampEntry {
+                entries.push_back(OpenTabsStampEntry {
                     rows_key,
                     active: here.clone(),
                     rows_valid: false,

@@ -1,6 +1,7 @@
 //! Bounded folded prefixes and chunk-virtualized plain rendering for oversized user prompts.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -63,7 +64,7 @@ impl PromptChunks {
 }
 
 thread_local! {
-    static CHUNKS: RefCell<Vec<Rc<PromptChunks>>> = const { RefCell::new(Vec::new()) };
+    static CHUNKS: RefCell<VecDeque<Rc<PromptChunks>>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// Returns a UTF-8-safe leading slice covering at most `SHOW + 4` lines and `4 KiB`, plus
@@ -120,9 +121,10 @@ fn resolve_chunks(raw: &str) -> Rc<PromptChunks> {
             .iter()
             .position(|entry| entry.hash == hash && entry.text.len() == len && &*entry.text == raw)?;
         let last = cache.len() - 1;
-        if idx < last {
-            let entry = cache.remove(idx);
-            cache.push(entry);
+        if idx != last
+            && let Some(entry) = cache.remove(idx)
+        {
+            cache.push_back(entry);
         }
         Some(Rc::clone(&cache[last]))
     });
@@ -139,10 +141,12 @@ fn resolve_chunks(raw: &str) -> Rc<PromptChunks> {
         if chunks.retained_bytes() > CACHE_MAX_BYTES {
             return false;
         }
-        cache.push(Rc::clone(&chunks));
+        cache.push_back(Rc::clone(&chunks));
         let mut total: usize = cache.iter().map(|entry| entry.retained_bytes()).sum();
         while cache.len() > CACHE_CAP || (total > CACHE_MAX_BYTES && cache.len() > 1) {
-            let evicted = cache.remove(0);
+            let Some(evicted) = cache.pop_front() else {
+                break;
+            };
             total = total.saturating_sub(evicted.retained_bytes());
         }
         true

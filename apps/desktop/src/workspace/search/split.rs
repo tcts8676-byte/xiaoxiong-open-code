@@ -1,7 +1,5 @@
 //! Lazy Wasm split boundary (`#[rune::split("switcher")]`) for `opencode-feature-switcher`
-//! (Search / Command Palette). The shared session search index (`search_index` /
-//! `SessionSearchHost`) lives in `#[rune::split("session_search")]` via `index_split` so Home
-//! queries load it without downloading `switcher.wasm`. The Project / Worktree switcher
+//! (Search / Command Palette and session search index driver). The Project / Worktree switcher
 //! (`Target::Project`, `opencode_feature_switcher::project`) and project-management / session-import
 //! entrypoints (`ProjectsVtable`) live in `#[rune::split("project_switcher")]` via `project_split`,
 //! and the Remote Server Directory Picker (`Target::RemotePicker`, `open_project_dialog`, and
@@ -19,7 +17,6 @@
 // `link_section` / `extern "C"` glue under `all(target_arch = "wasm32", rune_wasm_split)`.
 #![deny(unsafe_code)]
 
-mod index_split;
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 mod lazy;
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -73,7 +70,7 @@ pub(crate) enum ProjectAction<'a> {
     Toggle, Worktrees(&'a str), WorktreeDialog { project: &'a str, omit: String }, DrillWorktrees(&'a str), GitLocation(bool),
 }
 
-pub(super) type FindSessionsFn = fn(&App, Scope, &str, usize) -> Vec<(i32, i64, Box<str>)>;
+type FindSessionsFn = fn(&App, Scope, &str, usize) -> Vec<(i32, i64, Box<str>)>;
 
 /// `Copy` vtable of plain function pointers returned across `#[rune::split("switcher")]`.
 #[derive(Clone, Copy)]
@@ -93,13 +90,9 @@ pub(crate) struct SwitcherModule {
     poll: fn(&mut App, &mut Tx, bool) -> bool,
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     poll_project: fn(&mut App) -> bool,
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     poll_session_search: fn(&mut App, f64, &mut Tx) -> bool,
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     rest_session_search: fn(&mut App),
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     find_sessions: FindSessionsFn,
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     session_search_building: fn(&App) -> bool,
     #[cfg(target_arch = "wasm32")]
     blur: fn(&mut App, Target) -> bool,
@@ -118,8 +111,6 @@ pub(crate) struct SwitcherSplit {
     project: project_split::ProjectSwitcherSplit,
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
     remote: remote_split::RemotePickerSplit,
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    index: index_split::SessionSearchSplit,
     #[cfg_attr(not(all(target_arch = "wasm32", rune_wasm_split)), allow(dead_code))]
     phase: LoadPhase,
 }
@@ -131,7 +122,6 @@ impl Default for SwitcherSplit {
             #[cfg(all(target_arch = "wasm32", rune_wasm_split))] lazy: lazy::State::default(),
             #[cfg(all(target_arch = "wasm32", rune_wasm_split))] project: project_split::ProjectSwitcherSplit::default(),
             #[cfg(all(target_arch = "wasm32", rune_wasm_split))] remote: remote_split::RemotePickerSplit::default(),
-            #[cfg(all(target_arch = "wasm32", rune_wasm_split))] index: index_split::SessionSearchSplit::default(),
         }
     }
 }
@@ -165,8 +155,6 @@ fn project_action_impl(s: &mut App, action: ProjectAction<'_>, tx: &mut Tx) {
 }
 
 fn build_module() -> SwitcherModule {
-    #[cfg(all(target_arch = "wasm32", not(rune_wasm_split)))]
-    opencode_feature_switcher::search_index::install_hooks();
     SwitcherModule {
         init_state: init_state_impl,
         open_now: |s, t| match t {
@@ -223,13 +211,9 @@ fn build_module() -> SwitcherModule {
         poll: |s, tx, local| opencode_feature_switcher::poll(s, tx, local),
         #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         poll_project: |s| project::poll(s),
-        #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         poll_session_search: |s, now, tx| opencode_feature_switcher::poll_session_search(s, now, tx),
-        #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         rest_session_search: |s| opencode_feature_switcher::rest_session_search(s),
-        #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         find_sessions: |s, scope, q, limit| opencode_feature_switcher::find_sessions(s, scope, q, limit),
-        #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
         session_search_building: |s| opencode_feature_switcher::session_search_building(s),
         #[cfg(target_arch = "wasm32")]
         blur: blur_impl,
@@ -281,13 +265,10 @@ pub(crate) fn setup_waker(s: &mut App, w: Waker) {
     {
         remote_split::setup_waker(s, w.clone());
         project_split::setup_waker(s, w.clone());
-        index_split::setup_waker(s, w.clone());
         lazy::setup_waker(s, w);
     }
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     {
-        #[cfg(target_arch = "wasm32")]
-        opencode_feature_switcher::search_index::install_hooks();
         let st = s.kernel.slots.get_or_default_mut_untracked(&SWITCHER_SPLIT);
         st.waker = Some(w.clone());
         st.slot.set_waker(w);
@@ -370,7 +351,7 @@ pub(crate) fn dismiss(s: &mut App, tx: &mut Tx, target: Target) {
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     (eager_module().close_with_tx)(s, true, tx, target);
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    if let Some(m) = ready_module(s) { (m.close_with_tx)(s, true, tx, Target::Switcher); index_split::cancel_if_unwanted(s, Some(tx)); } else { lazy::cancel_pending(s, true, Some(tx)); }
+    if let Some(m) = ready_module(s) { (m.close_with_tx)(s, true, tx, Target::Switcher); } else { lazy::cancel_pending(s, true, Some(tx)); }
 }
 
 #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -454,11 +435,8 @@ pub(crate) fn open_now(s: &mut App, target: Target) {
         let seeded = begin_replace_siblings(s, Target::Switcher, true, None);
         (m.open_now)(s, Target::Switcher);
         end_replace_siblings(s, seeded, true);
-        if super::switcher::is_search_open(s) { index_split::request_load(s, true, None); }
     } else {
-        super::unicode_split::request_unicode_ops();
-        lazy::request_open(s, lazy::PendingKind::OpenNow, None);
-        if lazy::pending_wants_session_search(s) { index_split::request_load(s, true, None); }
+        super::unicode_split::request_unicode_ops(); lazy::request_open(s, lazy::PendingKind::OpenNow, None);
     }
 }
 
@@ -470,20 +448,9 @@ pub(crate) fn open_mode(s: &mut App, mode: SwitcherMode, tx: &mut Tx) {
         let seeded = begin_replace_siblings(s, Target::Switcher, true, Some(tx));
         (m.open_mode)(s, mode, tx);
         end_replace_siblings(s, seeded, true);
-        if mode != SwitcherMode::Commands && super::switcher::is_search_open(s) {
-            index_split::request_load(s, true, Some(tx));
-        } else {
-            index_split::cancel_if_unwanted(s, Some(tx));
-        }
     } else {
         tx.instant();
-        super::unicode_split::request_unicode_ops();
-        lazy::request_open(s, lazy::PendingKind::Switcher(mode), Some(&mut *tx));
-        if mode != SwitcherMode::Commands && lazy::pending_wants_session_search(s) {
-            index_split::request_load(s, true, Some(tx));
-        } else {
-            index_split::cancel_if_unwanted(s, Some(tx));
-        }
+        super::unicode_split::request_unicode_ops(); lazy::request_open(s, lazy::PendingKind::Switcher(mode), Some(tx));
     }
 }
 
@@ -503,7 +470,7 @@ pub(crate) fn close(s: &mut App, restore: bool, target: Target) {
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     (eager_module().close)(s, restore, target);
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    if let Some(m) = ready_module(s) { (m.close)(s, restore, Target::Switcher); index_split::cancel_if_unwanted(s, None); } else { lazy::cancel_pending(s, restore, None); }
+    if let Some(m) = ready_module(s) { (m.close)(s, restore, Target::Switcher); } else { lazy::cancel_pending(s, restore, None); }
 }
 
 pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, target: Target) -> bool {
@@ -531,13 +498,6 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx, target: Target) -> bo
         if mode_chord && handled && switcher_open_untracked(s) {
             let after = begin_replace_siblings(s, Target::Switcher, true, Some(tx));
             end_replace_siblings(s, after, true);
-        }
-        if handled && !index_split::is_ready(s) {
-            if super::switcher::is_search_open(s) {
-                index_split::request_load(s, false, Some(tx));
-            } else {
-                index_split::cancel_if_unwanted(s, Some(tx));
-            }
         }
         handled
     } else {
@@ -578,33 +538,28 @@ pub(crate) fn poll_session_search(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     { (eager_module().poll_session_search)(s, now, tx) }
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    { index_split::poll_session_search(s, now, tx) }
+    {
+        let mut changed = lazy::poll(s, tx);
+        if let Some(m) = ready_module(s) { changed |= (m.poll_session_search)(s, now, tx); }
+        else if super::switcher::is_search_open(s) || s.session_search.has_pending_work() { super::unicode_split::request_unicode_ops(); lazy::ensure_loaded(s, tx); }
+        changed
+    }
 }
 
-pub(crate) fn rest_session_search(s: &mut App) {
-    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
-    if let Some(m) = ready_module(s) { (m.rest_session_search)(s); }
-    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    index_split::rest(s);
-}
+pub(crate) fn rest_session_search(s: &mut App) { if let Some(m) = ready_module(s) { (m.rest_session_search)(s); } }
 
 pub(crate) fn find_sessions(s: &App, scope: Scope, q: &str, limit: usize) -> Vec<(i32, i64, Box<str>)> {
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     { (eager_module().find_sessions)(s, scope, q, limit) }
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    {
-        index_split::try_find_sessions(s, scope, q, limit).unwrap_or_else(|| {
-            lazy::maybe_schedule_home_query(s, q);
-            Vec::new()
-        })
-    }
+    if let Some(m) = ready_module(s) { (m.find_sessions)(s, scope, q, limit) } else { lazy::maybe_schedule_home_query(s, q); Vec::new() }
 }
 
 pub(crate) fn session_search_building(s: &App) -> bool {
     #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
     { (eager_module().session_search_building)(s) }
     #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
-    { index_split::try_is_building(s).unwrap_or_else(|| lazy::home_search_loading(s)) }
+    { ready_module(s).map_or_else(|| lazy::home_search_loading(s), |m| (m.session_search_building)(s)) }
 }
 
 pub(crate) fn poll_project_switcher(s: &mut App) -> bool {

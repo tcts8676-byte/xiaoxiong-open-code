@@ -40,7 +40,7 @@ impl<S: PickerHost> PresetOps for S {
     }
 
     fn selection(&self) -> Selection {
-        <S as PickerHost>::picker_selection(self)
+        <S as PickerHost>::selection(self)
     }
 
     fn commit_selection(&mut self, selected: Selection, kind: Kind) {
@@ -142,13 +142,11 @@ fn prepare_apply_preset(pk: &mut Pickers, preset: &Preset, selected: &mut Select
         .to_owned();
     m.provider().clone_into(&mut selected.model.provider);
     m.id().clone_into(&mut selected.model.id);
-    if pk.target.is_none() {
-        pk.prefs.set_speed(&std_key, preset.speed.as_deref());
-        pk.prefs.set_variant(&std_key, &variant);
-        pk.prefs.picked(&std_key);
-    }
+    pk.prefs.set_speed(&std_key, preset.speed.as_deref());
+    pk.prefs.set_variant(&std_key, &variant);
     selected.model.variant = variant;
     selected.effort = Effort::Chosen;
+    pk.prefs.picked(&std_key);
     true
 }
 

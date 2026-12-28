@@ -111,7 +111,6 @@ strict_map!('de, InputLines, InputLines(None), |map| {
 
 #[derive(Default)]
 struct PermissionMeta {
-    message: Option<String>,
     automation: Option<String>,
     unattended: bool,
     trigger: Option<crate::model::AutomationTrigger>,
@@ -130,7 +129,6 @@ strict_map!('de, PermissionMeta, PermissionMeta::default(), |map| {
     let mut out = PermissionMeta::default();
     while let Some(k) = map.next_key::<KeyStr<'de>>()? {
         match &*k {
-            "message" => out.message = map.next_value::<StrictLenientString>()?.0,
             "automation" => out.automation = map.next_value::<StrictLenientString>()?.0,
             "unattended" => out.unattended = map.next_value::<StrictLenientBool>()?.0 == Some(true),
             "trigger" => out.trigger = crate::model::automation::parse_trigger(&map.next_value::<serde_json::Value>()?),
@@ -194,9 +192,6 @@ strict_map!('de, WirePermission, WirePermission(None), |map| {
 
     if id.is_empty() {
         return Ok(WirePermission(None));
-    }
-    if action == "handoff" {
-        resources = meta.message.into_iter().collect();
     }
     let input = if action == "artifact_publish" && !meta.title.is_empty() && !meta.destination.is_empty() {
         Some(PermissionInput::Publish {

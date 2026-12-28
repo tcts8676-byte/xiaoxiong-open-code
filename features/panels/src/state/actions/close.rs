@@ -118,9 +118,6 @@ pub fn close_side_tab_for_session(
             side.menu = SideMenu::Closed;
         }
     }
-    if was_pane != SessionPane::Bottom {
-        super::promote_empty_split_panes(host.side_mut(), &sid, is_foreground);
-    }
     if is_foreground
         && was_pane == SessionPane::Split
         && next_reg.as_ref().is_none_or(|r| !r.strip.iter().any(|e| e.pane == SessionPane::Split))

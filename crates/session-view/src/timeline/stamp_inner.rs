@@ -29,7 +29,6 @@ pub(super) struct RowCtxInputs<'a> {
     pub(super) wrap_code: bool,
     pub(super) fold_user: bool,
     pub(super) assistive: bool,
-    pub(super) screen_reader: bool,
     pub(super) springing: bool,
     pub(super) transcript_media: bool,
     pub(super) sources_enabled: bool,
@@ -130,7 +129,6 @@ pub(super) fn build_row_ctx(
         [
             inp.fold_user,
             inp.assistive,
-            inp.screen_reader,
             sources_enabled,
             sources_icons,
             narrow,
@@ -160,7 +158,6 @@ pub(super) fn build_row_ctx(
         reduced_motion: inp.reduced_motion,
         software_decorative_reduced,
         assistive: inp.assistive,
-        screen_reader: inp.screen_reader,
         wrap_code: inp.wrap_code,
         springing: inp.springing,
         sources_enabled,

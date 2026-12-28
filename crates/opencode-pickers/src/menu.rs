@@ -175,8 +175,8 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                         Gesture::Keyboard(EntryFocus::Last) => items.last().cloned(),
                     };
                     let (key, ring) = match (&active, modality) {
-                        (Some(k), Modality::Keyboard) => (["option-", k.as_str()].concat(), true),
-                        _ => (["picker-", kind.key()].concat(), false),
+                        (Some(k), Modality::Keyboard) => (format!("option-{k}"), true),
+                        _ => (format!("picker-{}", kind.key()), false),
                     };
                     let scroll_option = active.clone();
                     *state = State::Menu { kind: mk, modality, active };
@@ -207,9 +207,8 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
         }
         Event::Hover(key) => match state {
             State::Menu { active, .. } => {
-                let focus_key = ["option-", key.as_str()].concat();
-                *active = Some(key);
-                Effect::Focus { key: focus_key, ring: false, scroll_option: None }
+                *active = Some(key.clone());
+                Effect::Focus { key: format!("option-{key}"), ring: false, scroll_option: None }
             }
             _ => Effect::None,
         },
@@ -223,7 +222,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                 };
                 let key = items[next_idx].clone();
                 *active = Some(key.clone());
-                Effect::Focus { key: ["option-", key.as_str()].concat(), ring: true, scroll_option: Some(key) }
+                Effect::Focus { key: format!("option-{key}"), ring: true, scroll_option: Some(key) }
             }
             _ => Effect::None,
         },
@@ -233,7 +232,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
                     return Effect::None;
                 };
                 *active = Some(key.clone());
-                Effect::Focus { key: ["option-", key.as_str()].concat(), ring: true, scroll_option: Some(key) }
+                Effect::Focus { key: format!("option-{key}"), ring: true, scroll_option: Some(key) }
             }
             _ => Effect::None,
         },

@@ -541,8 +541,7 @@ function flushUsageFetch(sid) {
             }
         };
         try {
-            const res = await env.Server.RequestAsync("GET", `/api/experimental/session/${sid}/context/usage`, null, { timeout: 8 });
-            const srv = res && res.ok && res.json ? res.json.data || res.json : null;
+            const srv = await tryServerGet(env, `/api/experimental/session/${sid}/context/usage`, 8);
             if (srv && Array.isArray(srv.buckets)) {
                 const cur = dbStates[sid];
                 if (cur && cur.key === key) {
@@ -554,12 +553,8 @@ function flushUsageFetch(sid) {
                     const unchanged = !!(prevSnap && snap === prevSnap);
                     commit({ kind: "ready", key, srv, _snap: snap, _snapKey: sKey }, unchanged && !hadError);
                 }
-            } else if (res && (res.ok || res.status === 404 || res.status === 501)) {
-                commit({ kind: "error", key, reason: UPGRADE_SERVER_ERR, prev }, false);
             } else {
-                // Unreachable server, timeout or server error: not an outdated server.
-                const failed = env.I18n.T("rawModal.error.requestFailed");
-                commit({ kind: "error", key, reason: res && res.error ? `${failed} ${res.error}` : failed, prev }, false);
+                commit({ kind: "error", key, reason: UPGRADE_SERVER_ERR, prev }, false);
             }
         } catch (e) {
             commit({ kind: "error", key, reason: String(e), prev }, false);

@@ -68,7 +68,7 @@ const fn direct(
 }
 
 /// Every static built-in shortcut in one table, ordered by match priority within each [`Phase`].
-const TABLE_INIT: &[Entry] = &[
+const TABLE: &[Entry] = &[
     // ── Window accelerators (non-macOS menu accelerators without a palette command) ──────────────
     direct(Bind::WindowNew, Phase::WindowAccelerator, false, |s, _| {
         crate::windows::new_window(s);
@@ -188,15 +188,14 @@ const TABLE_INIT: &[Entry] = &[
     }),
     direct(Bind::Knobs, Phase::Global, cfg!(feature = "knobs"), crate::knobs::toggle),
 ];
-static TABLE: &[Entry] = TABLE_INIT;
 
 // Compile-time check: a `Bind` can appear at most once in `TABLE`.
 const _: () = {
     let mut i = 0;
-    while i < TABLE_INIT.len() {
+    while i < TABLE.len() {
         let mut j = i + 1;
-        while j < TABLE_INIT.len() {
-            assert!(TABLE_INIT[i].bind as usize != TABLE_INIT[j].bind as usize, "shortcuts::TABLE contains a duplicate Bind");
+        while j < TABLE.len() {
+            assert!(TABLE[i].bind as usize != TABLE[j].bind as usize, "shortcuts::TABLE contains a duplicate Bind");
             j += 1;
         }
         i += 1;
@@ -258,11 +257,7 @@ pub(crate) fn dispatch_shortcut(
         return true;
     }
     if tx.focused().is_some() && Bind::PastePlain.matches_tx(ev, tx) {
-        if tx.focused() == Some("prompt") {
-            crate::type_to_compose::request_paste_plain_focused(s, tx);
-        } else {
-            tx.request_paste();
-        }
+        tx.request_paste();
         return true;
     }
     if let Some(forward) = crate::history::bracket(ev, tx) {

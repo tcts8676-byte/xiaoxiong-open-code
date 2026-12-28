@@ -1,13 +1,13 @@
 //! Non-generic tool trigger layout, memo-hash assembly, and display-state helpers outlined from [`super`].
 
-use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash};
 
 use opencode_kit::model::{ToolPayload, ToolStatus};
 use opencode_ui::virtual_key::with_u64_key;
 use rune::{El, col, el, row, text};
 
-use super::{Call, Ctx, Display, Fold, Phase, Trigger, codemode, plain};
+use super::{Call, Ctx, Display, Fold, Phase, Trigger, codemode, key, plain};
 use crate::detail::Detail;
 use crate::disclosure::{Disclosure, Disclosures};
 use crate::focus::FocusExt;
@@ -39,8 +39,9 @@ pub(super) fn display_of_in(
         ToolStatus::Completed => Phase::Completed,
         ToolStatus::Error => Phase::Errored,
     };
+    let disclosure = key(c.id);
     let default = default_open_in(d, c);
-    let state = opens.then(|| expanded.get_prefixed("tool:", c.id)).flatten();
+    let state = opens.then(|| expanded.get(&disclosure)).flatten();
     let open = opens && state.as_ref().map_or(default, |st| st.open());
     // A body springing shut stays mounted under its row's clip until the fold lands, so it
     // slides away with the height rather than vanishing from the frame the press lands in.
@@ -61,15 +62,17 @@ pub(super) fn display_of_in(
 pub(super) fn shell_message_error_payload(c: &Call) -> Option<(String, ToolPayload)> {
     let sum = c.summary();
     let error = match sum.meta_status() {
-        Some("timeout") => Cow::Borrowed(opencode_i18n::t!("ui.tool.shell.timeout")),
-        Some("killed") => Cow::Borrowed(opencode_i18n::t!("ui.tool.shell.cancelled")),
+        Some("timeout") => opencode_i18n::t!("ui.tool.shell.timeout").to_string(),
+        Some("killed") => opencode_i18n::t!("ui.tool.shell.cancelled").to_string(),
         Some("exited") => match sum.exit().filter(|&e| e != 0) {
-            Some(code) => Cow::Owned(opencode_i18n::t!("ui.tool.shell.exit", code = code)),
+            Some(code) => {
+                opencode_i18n::t!("ui.tool.shell.exit", code = code.to_string()).to_string()
+            }
             None => return None,
         },
         _ => return None,
     };
-    let id = [c.id, "-error"].concat();
+    let id = format!("{}-error", c.id);
     let cmd = sum.command().unwrap_or("");
     let err_payload = ToolPayload::new(
         c.name,
@@ -165,7 +168,7 @@ pub(super) fn trigger_button_face(
     flags: [bool; 2],
 ) -> TriggerButtonBuilt {
     let [toggles, springing] = flags;
-    let id = ["tool-", c.id].concat();
+    let id = format!("tool-{}", c.id);
     let gap = if t.compact { 6.0 } else { 8.0 };
     // A row reads like a group's label (`timeline-next.css`, rows in an opened group): the tool
     // muted, what it worked on bright, counts muted, all at one weight.
@@ -382,7 +385,7 @@ pub(super) fn disclosure_wrap(
 
 /// Bounded thread-local FIFO lookup helper shared across small on-demand diff and `toolCalls` caches.
 pub(crate) fn fifo_cache<K, V: Clone>(
-    slot: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(K, V)>>>,
+    slot: &'static std::thread::LocalKey<std::cell::RefCell<VecDeque<(K, V)>>>,
     cap: usize,
     matches: impl Fn(&K) -> bool,
     make: impl FnOnce() -> (K, V),
@@ -392,16 +395,16 @@ pub(crate) fn fifo_cache<K, V: Clone>(
             return v.clone();
         }
         let (k, v) = make();
-        if cache.len() >= cap && !cache.is_empty() {
-            cache.remove(0);
+        if cache.len() >= cap {
+            cache.pop_front();
         }
-        cache.push((k, v.clone()));
+        cache.push_back((k, v.clone()));
         v
     })
 }
 
 pub(crate) type ByteLruSlot<K, V> =
-    std::thread::LocalKey<std::cell::RefCell<Vec<(K, usize, V)>>>;
+    std::thread::LocalKey<std::cell::RefCell<VecDeque<(K, usize, V)>>>;
 
 #[derive(Clone, Copy)]
 struct ByteLruLimit {
@@ -439,7 +442,7 @@ fn byte_lru_evict_front(
 }
 
 #[inline(never)]
-fn desired_shrink_cap(len: usize, cap: usize) -> Option<usize> {
+fn desired_deque_shrink_cap(len: usize, cap: usize) -> Option<usize> {
     if len == 0 {
         return Some(0);
     }
@@ -451,26 +454,26 @@ fn desired_shrink_cap(len: usize, cap: usize) -> Option<usize> {
 
 #[inline(never)]
 fn byte_lru_get<K, V: Clone>(
-    cache: &mut Vec<(K, usize, V)>,
+    cache: &mut VecDeque<(K, usize, V)>,
     matches: &dyn Fn(&K) -> bool,
 ) -> Option<V> {
     let pos = cache.iter().position(|(k, _, _)| matches(k))?;
-    let entry = cache.remove(pos);
+    let entry = cache.remove(pos)?;
     let out = entry.2.clone();
-    cache.push(entry);
+    cache.push_back(entry);
     Some(out)
 }
 
 #[inline(never)]
-fn byte_lru_evict<K, V>(cache: &mut Vec<(K, usize, V)>, limit: ByteLruLimit) {
+fn byte_lru_evict<K, V>(cache: &mut VecDeque<(K, usize, V)>, limit: ByteLruLimit) {
     let total = cache.iter().fold(0usize, |acc, (_, b, _)| acc.saturating_add(*b));
     let len = cache.len();
-    byte_lru_evict_front(len, total, limit, &mut || (!cache.is_empty()).then(|| cache.remove(0).1));
+    byte_lru_evict_front(len, total, limit, &mut || cache.pop_front().map(|(_, b, _)| b));
 }
 
 #[inline(never)]
 fn byte_lru_insert<K, V: Clone>(
-    cache: &mut Vec<(K, usize, V)>,
+    cache: &mut VecDeque<(K, usize, V)>,
     cap: usize,
     max_bytes: usize,
     (key, bytes, value): (K, usize, V),
@@ -479,7 +482,7 @@ fn byte_lru_insert<K, V: Clone>(
         return value;
     }
     byte_lru_evict(cache, ByteLruLimit { max_len: cap - 1, max_bytes, incoming_bytes: bytes });
-    cache.push((key, bytes, value.clone()));
+    cache.push_back((key, bytes, value.clone()));
     value
 }
 
@@ -523,7 +526,7 @@ pub(crate) fn byte_lru_rest_trim<K, V>(
         }
         cache.retain(|(_, b, _)| *b <= maint_bytes);
         byte_lru_evict(&mut cache, ByteLruLimit { max_len: maint_cap, max_bytes: maint_bytes, incoming_bytes: 0 });
-        match desired_shrink_cap(cache.len(), cache.capacity()) {
+        match desired_deque_shrink_cap(cache.len(), cache.capacity()) {
             Some(0) => cache.shrink_to_fit(),
             Some(target) => cache.shrink_to(target),
             None => {}

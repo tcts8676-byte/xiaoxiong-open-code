@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 use opencode_kit::model::{OptTimestamp, Pending, SessionInfo, SessionOutcome};
@@ -114,7 +115,7 @@ struct StampCache {
 }
 
 thread_local! {
-    static CACHE: RefCell<Vec<StampCache>> = const { RefCell::new(Vec::new()) };
+    static CACHE: RefCell<VecDeque<StampCache>> = const { RefCell::new(VecDeque::new()) };
     static LAST_ACTIVE: Cell<u64> = const { Cell::new(0) };
     static WORKING_JOBS_DIGEST: Cell<Option<(WorkingJobsKey, u64)>> = const { Cell::new(None) };
 }
@@ -385,9 +386,9 @@ pub(crate) fn stamp(s: &App) -> (u8, u64, u64) {
             Some(i) => i,
             None => {
                 if entries.len() >= CACHE_CAP {
-                    entries.remove(0);
+                    entries.pop_front();
                 }
-                entries.push(StampCache {
+                entries.push_back(StampCache {
                     base_key,
                     ephemeral_key,
                     lineage: (0, 0),

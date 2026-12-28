@@ -2,11 +2,10 @@
 //! its own module so `ui/nodes.rs` stays concise and focused.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use opencode_plugin_runtime::ui_nodes::dir;
 use rune::{El, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, text};
-use rune_psychoscript::{NodeArgs, Press, Prop};
+use rune_psychoscript::NodeArgs;
 use rustc_hash::FxHashMap;
 
 use super::nodes::field::{
@@ -18,29 +17,7 @@ use crate::palette::{kit, pal};
 
 thread_local! {
     /// Small bounded cache mapping logical line count -> formatted gutter string.
-    static GUTTER_CACHE: RefCell<FxHashMap<usize, Rc<str>>> = RefCell::new(FxHashMap::default());
-}
-
-/// Resolves a press handler once without calling `NodeArgs::press_later` (which allocates `key`
-/// as `Rc<str>`) when the prop is absent or not a JS function.
-fn press_if_present(a: &NodeArgs, name: &str) -> Option<Press> {
-    if matches!(a.get(name), Some(Prop::Function(_))) { a.press_later(name) } else { None }
-}
-
-/// Keeps a read-only handed-key closure on the caller's owned `String` (zero allocation) while
-/// editable fields share one `Rc<str>` across `edit`, `change`, `submit`, and `key` closures.
-enum PluginKey {
-    Owned(String),
-    Shared(Rc<str>),
-}
-
-impl PluginKey {
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Owned(s) => s,
-            Self::Shared(s) => s,
-        }
-    }
+    static GUTTER_CACHE: RefCell<FxHashMap<usize, String>> = RefCell::new(FxHashMap::default());
 }
 
 /// Approximate UI-thread heap bytes retained in `GUTTER_CACHE`.
@@ -50,19 +27,19 @@ pub(crate) fn estimated_bytes() -> usize {
         cell.try_borrow().map_or(0, |map| {
             let table = map
                 .capacity()
-                .saturating_mul(std::mem::size_of::<(usize, Rc<str>)>() + 1);
+                .saturating_mul(std::mem::size_of::<(usize, String)>() + 1);
             map.values()
-                .fold(table, |acc, s| acc.saturating_add(s.len()))
+                .fold(table, |acc, s| acc.saturating_add(s.capacity()))
         })
     })
 }
 
-fn gutter_numbers(lines: usize) -> (Rc<str>, usize) {
+fn gutter_numbers(lines: usize) -> (String, usize) {
     let digits = (lines.max(1).ilog10() as usize + 1).max(2);
     let cached = GUTTER_CACHE.with(|cache| {
         let mut map = cache.borrow_mut();
         if let Some(s) = map.get(&lines) {
-            return Rc::clone(s);
+            return s.clone();
         }
         if map.len() >= 16 {
             map.clear();
@@ -75,8 +52,7 @@ fn gutter_numbers(lines: usize) -> (Rc<str>, usize) {
             use std::fmt::Write as _;
             write!(&mut nums, "{i:>digits$}").ok();
         }
-        let nums: Rc<str> = Rc::from(nums);
-        map.insert(lines, Rc::clone(&nums));
+        map.insert(lines, nums.clone());
         nums
     });
     (cached, digits)
@@ -135,37 +111,32 @@ pub(super) fn build(
         } else if a.string("w") == Some("full") {
             area = area.width(None);
         }
-        let key_plugin = if !disabled && !read_only {
-            if let Some(on_paste) = press_if_present(a, "onPaste") {
+        if !disabled && !read_only {
+            if let Some(on_paste) = a.press_later("onPaste") {
                 area = area.on_input_paste(move |app: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
                     on_paste.run(app, tx, paste_fields(content));
                     false
                 });
             }
-            let plugin: Rc<str> = Rc::from(plugin);
-            let edit_plugin = Rc::clone(&plugin);
-            let change_plugin = Rc::clone(&plugin);
-            let key_plugin = (!handed.is_empty()).then(|| PluginKey::Shared(Rc::clone(&plugin)));
-            let on_submit_cb = press_if_present(a, "onSubmit");
+            let edit_plugin = plugin.clone();
+            let change_plugin = plugin.clone();
+            let submit_plugin = plugin.clone();
+            let on_submit_cb = a.press_later("onSubmit");
             area = area
                 .on_edit(move |app: &mut App| edit_target(app, &edit_plugin, index, seed.as_ref()))
                 .on_change(move |app: &mut App, tx: &mut Tx| notify_aux_or_changed(app, &change_plugin, index, tx))
                 .on_submit(move |app: &mut App, tx: &mut Tx| {
-                    notify_aux_or_submit(app, &plugin, index, on_submit_cb.as_ref(), tx);
+                    notify_aux_or_submit(app, &submit_plugin, index, on_submit_cb.as_ref(), tx);
                 });
-            key_plugin
-        } else if !handed.is_empty() && !disabled {
-            Some(PluginKey::Owned(plugin))
-        } else {
-            None
-        };
-        if let Some(key_plugin) = key_plugin {
+        }
+        if !handed.is_empty() && !disabled {
+            let key_plugin = plugin;
             area = area.on_key_preview(move |app: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                if !is_aux && super::editors::is_composing(app, key_plugin.as_str(), index) {
+                if !is_aux && super::editors::is_composing(app, &key_plugin, index) {
                     return false;
                 }
                 let Some(name) = find_handed_key(&handed, ev) else { return false };
-                notify_aux_or_key(app, key_plugin.as_str(), index, name, tx);
+                notify_aux_or_key(app, &key_plugin, index, name, tx);
                 true
             });
         }
@@ -207,40 +178,35 @@ pub(super) fn build(
     let gutter_key = format!("code-field-gutter-{plugin}-{index}");
     let scroll_key = format!("code-field-scroll-{plugin}-{index}");
 
-    let key_plugin = if !disabled && !read_only {
-        let plugin: Rc<str> = Rc::from(plugin);
-        let edit_plugin = Rc::clone(&plugin);
-        let change_plugin = Rc::clone(&plugin);
-        let key_plugin = (!handed.is_empty()).then(|| PluginKey::Shared(Rc::clone(&plugin)));
-        let on_submit_cb = press_if_present(a, "onSubmit");
+    if !disabled && !read_only {
+        let edit_plugin = plugin.clone();
+        let change_plugin = plugin.clone();
+        let submit_plugin = plugin.clone();
+        let on_submit_cb = a.press_later("onSubmit");
         input = input
             .on_edit(move |app: &mut App| edit_target(app, &edit_plugin, index, seed.as_ref()))
             .on_input_change(move |app: &mut App, tx: &mut Tx| notify_aux_or_changed(app, &change_plugin, index, tx))
             .on_submit(move |app: &mut App, tx: &mut Tx| {
-                notify_aux_or_submit(app, &plugin, index, on_submit_cb.as_ref(), tx);
+                notify_aux_or_submit(app, &submit_plugin, index, on_submit_cb.as_ref(), tx);
             });
-        key_plugin
-    } else if !handed.is_empty() && !disabled {
-        Some(PluginKey::Owned(plugin))
-    } else {
-        None
-    };
+    }
 
     if !disabled && !read_only
-        && let Some(on_paste) = press_if_present(a, "onPaste")
+        && let Some(on_paste) = a.press_later("onPaste")
     {
         input = input.on_input_paste(move |app: &mut App, content: &rune::ClipboardContent, tx: &mut Tx| {
             on_paste.run(app, tx, paste_fields(content));
             false
         });
     }
-    if let Some(key_plugin) = key_plugin {
+    if !handed.is_empty() && !disabled {
+        let key_plugin = plugin;
         input = input.on_input_key(move |app: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-            if !is_aux && super::editors::is_composing(app, key_plugin.as_str(), index) {
+            if !is_aux && super::editors::is_composing(app, &key_plugin, index) {
                 return false;
             }
             let Some(name) = find_handed_key(&handed, ev) else { return false };
-            notify_aux_or_key(app, key_plugin.as_str(), index, name, tx);
+            notify_aux_or_key(app, &key_plugin, index, name, tx);
             true
         });
     }

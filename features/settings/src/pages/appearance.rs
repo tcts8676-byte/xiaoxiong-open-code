@@ -2,15 +2,13 @@
 //! more), the UI, Code and Terminal fonts as 220 pt fields in their own faces, Zoom, Reduce
 //! motion, Smooth timeline, Text rendering, and Renderer.
 
-use std::rc::Rc;
-
 use opencode_i18n::{key, t};
 use opencode_ui::palette::Pal;
 use opencode_ui::popup::PopupHost;
 use opencode_ui::terminal_font::{
     ResolveMode, TERMINAL_FALLBACK, is_live_resolvable, resolve_custom,
 };
-use rune::{ColorSpan, El, Family, Link, LinkPaint, TextEdit, TextStyle, Tx, col, el, text};
+use rune::{El, Family, Link, LinkPaint, Span, TextEdit, TextStyle, Tx, col, el, text};
 
 use super::{BODY, header, page, select, select_some, text_field, text_field_with_commit};
 use crate::host::SettingsHost;
@@ -331,15 +329,14 @@ fn view_inner(s: &dyn SettingsHost, ops: &dyn AppearanceOps, p: &Pal) -> El {
     let more = t!("common.learnMore");
     let theme_text = format!("{desc} {more}");
     let more_start = desc.len() + 1;
-    let more_end = more_start + more.len();
-    let theme_about = text(theme_text).key("settings-theme-docs").font(BODY).color(p.muted).wrap();
-    let theme_about = if let (Ok(start), Ok(end)) = (u32::try_from(more_start), u32::try_from(more_end)) {
-        theme_about.color_spans_shared(Rc::from([ColorSpan::new(start, end, p.accent)]))
-    } else {
-        theme_about
-    };
     let theme_about = ops.wire_theme_link(
-        theme_about.link(Link::new(more_start..more_end, "https://opencode.ai/docs/themes").role("link").label(more).hover(LinkPaint::new().color(p.accent_hover))),
+        text(theme_text)
+            .key("settings-theme-docs")
+            .font(BODY)
+            .color(p.muted)
+            .wrap()
+            .spans(vec![Span::new(more_start, more_start + more.len()).color(p.accent)])
+            .link(Link::new(more_start..more_start + more.len(), "https://opencode.ai/docs/themes").role("link").label(more).hover(LinkPaint::new().color(p.accent_hover))),
     );
     let current_zoom = s.zoom_level();
     let zoom_pct = st.zoom_percent(current_zoom);
@@ -348,10 +345,7 @@ fn view_inner(s: &dyn SettingsHost, ops: &dyn AppearanceOps, p: &Pal) -> El {
         .map(|l| (format!("{}", (l * 100.0).round() as i32), opencode_i18n::percent(f64::from(*l))))
         .collect();
     if !levels.iter().any(|(id, _)| *id == zoom_pct) {
-        // Round in f32 like `zoom_percent` and `save_zoom` so halfway values (e.g. 1.1 * 1.05)
-        // never pair a "116" option id with a "115%" label.
-        let rounded = f64::from((current_zoom * 100.0).round()) / 100.0;
-        levels.push((zoom_pct.clone(), opencode_i18n::percent(rounded)));
+        levels.push((zoom_pct.clone(), opencode_i18n::percent(f64::from(current_zoom))));
         levels.sort_by_key(|(id, _)| id.parse::<i32>().unwrap_or(0));
     }
     let (current_theme, current_theme_name) = themes
@@ -461,16 +455,13 @@ fn view_inner(s: &dyn SettingsHost, ops: &dyn AppearanceOps, p: &Pal) -> El {
                 ops.select_some_row(p, SelectArgs {
                     key: "settings-text-renderer-select",
                     label: t!("rune.textRendering.title"),
-                    options: {
-                        let hardware_gpu = s.hardware_gpu();
-                        TextRenderer::ALL
-                            .iter()
-                            .map(|r| match r.support(hardware_gpu) {
-                                rune::SmoothingSupport::No(reason) => (r.name().to_owned(), format!("{} \u{2014} {reason}", r.label()), false),
-                                _ => (r.name().to_owned(), r.label().to_owned(), true),
-                            })
-                            .collect()
-                    },
+                    options: TextRenderer::ALL
+                        .iter()
+                        .map(|r| match r.support() {
+                            rune::SmoothingSupport::No(reason) => (r.name().to_owned(), format!("{} \u{2014} {reason}", r.label()), false),
+                            _ => (r.name().to_owned(), r.label().to_owned(), true),
+                        })
+                        .collect(),
                     current: st.text_renderer.name(),
                     pick: pick_text_renderer,
                 }),

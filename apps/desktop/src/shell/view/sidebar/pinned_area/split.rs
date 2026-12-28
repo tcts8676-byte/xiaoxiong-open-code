@@ -648,11 +648,7 @@ fn open_pin_menu(s: &mut App, r: &PinRef, vertical: bool, press: rune::PointerPr
     let mut lines = vec![
         crate::session_menu::Line::Extra(Item::new("rename", t!("common.rename")).enabled(!regenerating)),
     ];
-    let pinned = pins::state(s).doc.is_pinned_on(&server, &id);
-    lines.push(crate::session_menu::Line::Extra(Item::new(
-        if pinned { "pin:unpin" } else { "pin:pin" },
-        if pinned { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") },
-    )));
+    lines.extend(pins::menu_lines(s, &server, &id));
     if vertical && let Some((at, count)) = pin_drag::position_in_area(s, &server, &id).filter(|&(_, count)| count > 1) {
         lines.push(crate::session_menu::Line::Extra(Item::new("pin-up", t!("sidebar.recent.moveUp")).enabled(at > 0)));
         lines.push(crate::session_menu::Line::Extra(Item::new("pin-down", t!("sidebar.recent.moveDown")).enabled(at + 1 < count)));
@@ -690,9 +686,10 @@ fn open_pin_menu(s: &mut App, r: &PinRef, vertical: bool, press: rune::PointerPr
             Some("close") => pins::close(s, &pin, tx),
             Some(action @ ("regenerate-title" | "read" | "unread")) => crate::session_menu::run(s, &target, action, tx),
             Some(action) if action.starts_with("copy:") || action.starts_with("plugin:") || action.starts_with("export:") => crate::session_menu::run(s, &target, action, tx),
-            Some("pin:pin") => pins::update(s, |d| d.pin(pin)),
-            Some("pin:unpin") => pins::update(s, |d| d.unpin(&pin)),
-            _ => {}
+            Some(menu_id) => {
+                pins::run_menu(s, &server, &id, menu_id, tx);
+            }
+            None => {}
         }
         crate::shell::navigation::archive::animate_unless_switched(s, &before, tx);
     });

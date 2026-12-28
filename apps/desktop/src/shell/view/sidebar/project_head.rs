@@ -16,6 +16,15 @@ use rune_theme_opencode::icons as ic;
 
 use crate::App;
 
+/// Where a group's new session starts.
+#[derive(Clone)]
+pub(crate) enum Place {
+    /// A draft in the project's folder, on the group's server.
+    Project(Project),
+    /// A draft in a fresh scratch folder: the No project group on a server that allows one.
+    Scratch,
+}
+
 /// How a group's sessions all leave the list: Recent hides them, Manual (its open tabs) closes them.
 pub(crate) enum Clear {
     Hide(Vec<(ServerKey, SharedStr)>),
@@ -26,8 +35,7 @@ pub(crate) enum Clear {
 pub(crate) struct Group {
     pub server: ServerKey,
     pub name: String,
-    /// Where the group's new session starts; none for sessions in no project.
-    pub project: Option<Project>,
+    pub place: Option<Place>,
     /// The group's unread sessions, shown or folded away.
     pub unread: Vec<(ServerKey, SharedStr)>,
     pub clear: Clear,
@@ -36,18 +44,30 @@ pub(crate) struct Group {
     pub fold: Rc<dyn Fn(&mut App, &mut Tx)>,
 }
 
-/// A new session in `project` on `server`, as the project's own New session does.
-pub(crate) fn new_session(s: &mut App, server: &ServerKey, project: &Project, tx: &mut Tx) {
+/// A new session in `place` on `server`, as the project's own New session does.
+pub(crate) fn new_session(s: &mut App, server: &ServerKey, place: &Place, tx: &mut Tx) {
     tx.instant();
-    crate::projects::ProjectsHost::open_draft_in(s, server, &project.directory, tx);
+    match place {
+        Place::Project(pr) => crate::projects::ProjectsHost::open_draft_in(s, server, &pr.directory, tx),
+        Place::Scratch => {
+            if crate::servers::runtime::active(s) != server {
+                crate::servers::runtime::switch(s, server);
+            }
+            s.start_scratch(crate::start_location::Scratch::New, tx);
+        }
+    }
 }
 
-/// The header's + button, `size` square: a new session in `project` on `server`.
-pub(crate) fn new_button(p: &Pal, size: f32, server: ServerKey, project: Project) -> El {
+/// The header's + button, `size` square: a new session in `place` on `server`.
+pub(crate) fn new_button(p: &Pal, size: f32, server: ServerKey, place: Place) -> El {
+    let label = match &place {
+        Place::Project(pr) => format!("{}: {}", t!("command.session.new"), pr.name),
+        Place::Scratch => t!("command.session.new").to_owned(),
+    };
     row()
         .key("new")
         .role("button")
-        .label(format!("{}: {}", t!("command.session.new"), project.name))
+        .label(label)
         .help(t!("command.session.new"))
         .size(size, size)
         .center()
@@ -55,7 +75,7 @@ pub(crate) fn new_button(p: &Pal, size: f32, server: ServerKey, project: Project
         .focus_inset(p)
         .hover(p.hover)
         .press(p.pressed)
-        .on_press(move |s: &mut App, tx: &mut Tx| new_session(s, &server, &project, tx))
+        .on_press(move |s: &mut App, tx: &mut Tx| new_session(s, &server, &place, tx))
         .child(icon(&ic::PLUS, 14.0).color(p.icon_muted))
 }
 
@@ -67,7 +87,7 @@ fn can_reveal(s: &App, server: &ServerKey) -> bool {
 /// Opens project group `g`'s menu at `at`.
 pub(crate) fn open_menu(s: &mut App, g: Group, at: PopupAnchor, tx: &mut Tx) {
     let mut menu = Menu::new(g.name.clone()).min_width(192.0);
-    if g.project.is_some() {
+    if g.place.is_some() {
         menu = menu.item(Item::new("new", t!("command.session.new"))).separator();
     }
     if !g.unread.is_empty() {
@@ -85,7 +105,7 @@ pub(crate) fn open_menu(s: &mut App, g: Group, at: PopupAnchor, tx: &mut Tx) {
         }
         _ => {}
     }
-    if g.project.is_some() {
+    if let Some(Place::Project(_)) = &g.place {
         menu = menu.separator().item(Item::new("edit", t!("dialog.project.edit.title")));
         if can_reveal(s, &g.server) {
             menu = menu.item(Item::new("reveal", crate::view::location_card::reveal_label()));
@@ -97,11 +117,14 @@ pub(crate) fn open_menu(s: &mut App, g: Group, at: PopupAnchor, tx: &mut Tx) {
         let Some(picked) = picked else { return };
         tx.instant();
         let before = (*s.route).clone();
-        let project = g.project.as_ref();
+        let project = match &g.place {
+            Some(Place::Project(pr)) => Some(pr),
+            _ => None,
+        };
         match picked {
             "new" => {
-                if let Some(pr) = project {
-                    new_session(s, &g.server, pr, tx);
+                if let Some(place) = &g.place {
+                    new_session(s, &g.server, place, tx);
                 }
             }
             "read" => mark_read(s, &g.unread),

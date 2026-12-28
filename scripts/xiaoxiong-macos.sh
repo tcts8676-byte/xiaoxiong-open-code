@@ -1,13 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export CARGO_TARGET_DIR="$PWD/target"
-/opt/path/bin/xiaoxiong-cargo build --locked --profile dev-fast -p opencode-desktop
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export OPENCODE_RUNE_VERSION=$(cat xiao/version)
+build=${XIAO_BUILD:-0}
+[[ $OPENCODE_RUNE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $build =~ ^[0-9]+$ ]]
+profile=${XIAO_PROFILE:-dev-fast}
+cargo_bin=${XIAO_CARGO:-/opt/path/bin/xiaoxiong-cargo}
+"$cargo_bin" build --locked --profile "$profile" -p opencode-desktop
 name='OpenCode-Xiao'
-bundle="$HOME/Applications/$name.app"
-cli=/Applications/OpenCode.app/Contents/Resources
-mkdir -p "$HOME/Applications"
-stage=$(mktemp -d "$HOME/Applications/.xiaoxiong.XXXXXXXX")
+out=${XIAO_OUT:-$HOME/Applications}
+bundle="$out/$name.app"
+cli=${XIAO_CLI:-/Applications/OpenCode.app/Contents/Resources}
+[[ $(cat "$cli/opencode-cli.version") == "$OPENCODE_RUNE_VERSION" ]] || { echo 'CLI version mismatch'; exit 1; }
+mkdir -p "$out"
+stage=$(mktemp -d "$out/.xiaoxiong.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -23,7 +30,8 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
-cp target/dev-fast/opencode-desktop "$app/Contents/MacOS/$name"
+cp "$CARGO_TARGET_DIR/$profile/opencode-desktop" "$app/Contents/MacOS/$name"
+cp xiao/public.pem xiao/update.sh "$app/Contents/Resources/"
 cp "$cli/opencode-cli" "$cli/opencode-cli.version" "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -34,8 +42,8 @@ cat > "$app/Contents/Info.plist" <<EOF
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>$OPENCODE_RUNE_VERSION</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>用于语音输入</string>
 </dict></plist>

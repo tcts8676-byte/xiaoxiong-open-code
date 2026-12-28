@@ -1,0 +1,109 @@
+name: OpenCode-Xiao Release
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        description: Publish another Xiao build of the current upstream version
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.repository == 'tcts8676-byte/xiaoxiong-open-code'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      digest: ${{ steps.plan.outputs.digest }}
+      sha: ${{ steps.sync.outputs.sha }}
+      base: ${{ steps.sync.outputs.base }}
+      source: ${{ steps.sync.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          REBUILD: ${{ inputs.rebuild }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 xiao/plan.py
+      - id: sync
+        if: steps.plan.outputs.tag != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash xiao/sync.sh
+  mac:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: macos-15
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - run: bash xiao/package-ci.sh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIGEST: ${{ needs.plan.outputs.digest }}
+          XIAO_BUILD: ${{ needs.plan.outputs.build }}
+          CARGO_NET_RETRY: '5'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-arm64
+          path: ${{ runner.temp }}/out/OpenCode-Xiao-macos-arm64.*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  publish:
+    needs: [plan, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      BUILD: ${{ needs.plan.outputs.build }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      BASE: ${{ needs.plan.outputs.base }}
+      SOURCE: ${{ needs.plan.outputs.source }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-arm64
+          path: dist
+      - name: Sign manifest without executing any build output
+        working-directory: dist
+        env:
+          SIGN_KEY: ${{ secrets.XIAO_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          sha256sum *.zip *.dmg > SHA256SUMS
+          jq -n --arg version "$VERSION" --argjson build "$BUILD" --arg sha "$(awk 'NR==1{print $1}' SHA256SUMS)" --arg dmg "$(awk 'NR==2{print $1}' SHA256SUMS)" --arg source "$SOURCE" '{product:"OpenCode-Xiao",platform:"macos-arm64",version:$version,build:$build,sha256:$sha,dmgSha256:$dmg,upstream:$source}' > latest.json
+          openssl dgst -sha256 -sign <(printf '%s\n' "$SIGN_KEY") -out latest.json.sig latest.json
+          openssl dgst -sha256 -verify ../xiao/public.pem -signature latest.json.sig latest.json
+      - name: Publish only if main has not changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main upstream
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" "$SHA"
+          git push --atomic origin "$SHA:refs/heads/main" "$BASE:refs/heads/upstream" "$SHA:refs/tags/$TAG"
+          gh release create "$TAG" dist/* --verify-tag --latest --title "OpenCode-Xiao $TAG" --notes "Apple Silicon 个人使用版（未进行 Apple 公证）。基于 https://github.com/anomalyco/opencode/releases/tag/v$VERSION ，源码 $SOURCE 。下载 ZIP 解压后放入 ~/Applications。"
+          git push origin --delete "build/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true

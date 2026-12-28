@@ -7,7 +7,7 @@
 //! - Session details button, project gate, and `details.toggle` shortcut tooltip:
 //!   `packages/gui-plugins/src/details` (formerly `plugins/details/init.js`).
 
-mod context;
+pub(crate) mod context;
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
@@ -23,12 +23,8 @@ use crate::palette::Pal;
 use crate::plugin_host::{Life, Tier, commands, sources};
 
 use super::scoped;
-use context::context_button;
 pub(crate) use context::{ContextSnapshot, context_snapshot};
 
-/// Slot order of the bundled `context` usage ring trigger in `session.header`.
-const CONTEXT_ORDER: i64 = 10;
-/// Slot order of the bundled `details` button trigger in `session.header`.
 const DETAILS_ORDER: i64 = 20;
 /// Default shortcut bound by bundled `plugins/details/init.js` (`AddCommand("toggle")`).
 const DETAILS_DEFAULT_BIND: &str = "mod+shift+y";
@@ -214,33 +210,16 @@ pub(crate) fn version(s: &App) -> u64 {
     h.finish()
 }
 
-/// Builds all `session.header` action triggers for `info`, interleaving native `context` (order
-/// 10) and `details` (order 20) triggers with any third-party or overridden `session.header`
-/// plugin slots in exact declared `order`.
+/// Keep the session details trigger and third-party slots in order.
 pub(super) fn header_actions(
-    s: &App,
-    p: &Pal,
-    info: &SessionInfo,
-    t: Option<&Transcript>,
-    compact: bool,
-    scope: &str,
-    precomputed: Option<ContextSnapshot>,
+    s: &App, p: &Pal, info: &SessionInfo, _t: Option<&Transcript>, compact: bool,
+    scope: &str, _precomputed: Option<ContextSnapshot>,
 ) -> Vec<El> {
-    let ctx_el = native_enabled(s, "context")
-        .then(|| context_button(s, p, info, t, compact, scope, precomputed))
-        .flatten();
-    let det_el = native_enabled(s, "details")
-        .then(|| details_button(s, p, info, scope))
-        .flatten();
-
-    let plugin_els =
-        crate::plugin_host::slot_with_orders(s, p, "session.header", &info.id, true, compact);
-    // Stable sort: with no plugin slots this keeps `context` (10) before `details` (20).
-    let mut ordered: Vec<(i64, El)> = Vec::with_capacity(plugin_els.len() + 2);
-    ordered.extend(ctx_el.map(|el| (CONTEXT_ORDER, el)));
-    ordered.extend(det_el.map(|el| (DETAILS_ORDER, el)));
-    ordered.extend(plugin_els);
-    ordered.sort_by_key(|(order, _)| *order);
+    let mut ordered = crate::plugin_host::slot_with_orders(s, p, "session.header", &info.id, true, compact);
+    if native_enabled(s, "details") && let Some(details) = details_button(s, p, info, scope) {
+        let at = ordered.partition_point(|(order, _)| *order < DETAILS_ORDER);
+        ordered.insert(at, (DETAILS_ORDER, details));
+    }
     ordered.into_iter().map(|(_, el)| el).collect()
 }
 

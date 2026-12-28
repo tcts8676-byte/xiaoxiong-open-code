@@ -42,6 +42,9 @@ pub(crate) fn app() -> Option<&'static AppDirs> {
         if dirs.is_rooted() {
             return Some(dirs);
         }
+        if option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.labubu.xiaoxiong.opencode") {
+            return AppDirs::new("com.labubu.xiaoxiong.opencode");
+        }
         AppDirs::new(if cfg!(debug_assertions) { DEBUG_APP_ID } else { release_id() })
     })
     .as_ref()

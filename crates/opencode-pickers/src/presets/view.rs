@@ -60,7 +60,8 @@ fn maker_icon(p: &Pal, pk: &crate::Pickers, model: &Model) -> El {
     el().key("preset-icon")
         .size(14.0, 14.0)
         .center()
-        .child(icon(glyph, 14.0).color(p.icon_muted))
+        .child(crate::provider_box::brand(p, model.provider(), model.id(), 14.0)
+            .unwrap_or_else(|| icon(glyph, 14.0).color(p.icon_muted)))
 }
 
 const SPEED_SIZE: f32 = 11.0;
@@ -161,7 +162,8 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     let sel = s.selection();
     let label = trigger_label(s.pickers(), &sel.model);
     let open = s.pickers().open() == Some(Kind::Model);
-    let button = trigger_inner(p, label, chevron, open, s.picker_uses_drawer(Kind::Model));
+    let logo = crate::provider_box::glyph(p, crate::provider_box::Look::Bare, &sel.model.provider, &sel.model.id, &label.name);
+    let button = trigger_inner(p, label, chevron, open, s.picker_uses_drawer(Kind::Model), logo);
     button.on_press(|s: &mut S, tx: &mut Tx| {
         let pointer = !tx.by_keys() && !tx.focus_visible() && tx.focused() == Some(Kind::Model.key());
         let gesture = if pointer {
@@ -174,7 +176,7 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     })
 }
 
-fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, drawer: bool) -> El {
+fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, drawer: bool, logo: Option<El>) -> El {
     let TriggerLabel { name, provider, full, go, effort, speed } = label;
     let has_trailing = effort.is_some() || speed.is_some();
     let mut current = crate::view::model_path(full, &name);
@@ -192,7 +194,7 @@ fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, dr
     } else {
         name_el
     };
-    words = words.child(name_el);
+    words = words.children(logo).child(name_el);
     if let Some(label) = effort {
         crate::view::push_label_part(&mut current, &label);
         words = words.child(
@@ -227,7 +229,8 @@ fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, dr
 /// Measured `[no_chevron, chevron]` width of the preset trigger for narrow toolbar folding.
 pub fn trigger_label_w<S: PickerHost>(s: &S, measure: impl Fn(&str) -> f32) -> [f32; 2] {
     let sel = s.selection();
-    trigger_width(trigger_label(s.pickers(), &sel.model), &measure)
+    let mark = crate::provider_box::shows(crate::provider_box::Look::Bare, &sel.model.provider, &sel.model.id);
+    trigger_width(trigger_label(s.pickers(), &sel.model), &measure).map(|w| if mark { w + crate::provider_box::BARE + 6.0 } else { w })
 }
 
 fn trigger_width(label: TriggerLabel<'_>, measure: &dyn Fn(&str) -> f32) -> [f32; 2] {

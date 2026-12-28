@@ -746,6 +746,9 @@ pub(in crate::shell::view) fn composer_dock_with(
             Some(dh) => { let mut hex = [0u8; 16]; with_prefixed_key("composer-body-dock-", hex_u64(dh, &mut hex), build_body) }
         }
     };
+    let body = if missing || active_dock_region.is_some() { body } else {
+        super::super::mascot::beside(s, p, body, Some(target), session_view::style::dock_w())
+    };
     dock.children(queue).children(above).children(plugin_before).child(body)
 }
 

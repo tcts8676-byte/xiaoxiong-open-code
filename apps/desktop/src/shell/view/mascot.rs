@@ -8,6 +8,9 @@ use rune::{
 };
 
 const FULL_SPEED: f32 = 100.0;
+const METER_SIZE: f32 = 144.0;
+const PORTRAIT_SIZE: f32 = 101.0;
+const OFFSET: f32 = METER_SIZE + 8.0;
 
 fn portrait(model: &str) -> (&'static str, Pixels) {
     macro_rules! asset {
@@ -75,59 +78,83 @@ fn speed(t: Option<&Transcript>, model: &str) -> (f32, bool) {
     (bytes as f32 * 250. / elapsed as f32, bytes != 0)
 }
 
-fn arcs(size: f32, speed: f32, usage: u32, green: Color, blue: Color) -> El {
-    let center = [size / 2.; 2];
+fn meter_rings(speed: f32, percent: Option<u32>, green: Color, blue: Color) -> El {
     let pen = StrokeStyle::new().with_cap(LineCap::Round);
-    let start = 110f32.to_radians();
-    let mut shape = Shape::new().view_box(size, size);
+    // Leave the bottom quadrant clear so the speed label never hides low usage.
+    let start = 135f32.to_radians();
+    let mut shape = Shape::new().view_box(80., 80.);
     for (radius, fraction, ink) in [
-        (size / 2. - 3., usage as f32 / 100., blue),
-        (size / 2. - 9., speed / FULL_SPEED, green),
+        (38., percent.unwrap_or_default() as f32 / 100., blue),
+        (32., speed / FULL_SPEED, green),
     ] {
-        for (portion, color) in [(1., ink.alpha(0.29)), (fraction.min(1.), ink)] {
+        for (portion, color) in [(1., ink.alpha(1. / 3.)), (fraction.min(1.), ink)] {
             if portion > 0. {
-                let path = Path::arc(center, radius, start, start + 320f32.to_radians() * portion);
+                let path = Path::arc([40., 40.], radius, start, start + 270f32.to_radians() * portion);
                 shape = shape.stroke_path_styled(&path, 3., &pen, color);
             }
         }
     }
-    canvas(shape).size(size, size).absolute(0., 0.)
+    canvas(shape).size(METER_SIZE, METER_SIZE).absolute(0., 0.)
 }
 
-pub(super) fn beside(s: &App, p: &Pal, body: El, sid: Option<&str>, max_width: f32) -> El {
+/// Keep the card in its original layout. A zero-height sibling marks its bottom edge,
+/// including when the editor grows or attachments change the card height.
+pub(super) fn with_meter(s: &App, p: &Pal, sid: Option<&str>, dock: El, body: El, width: f32) -> El {
+    let panel = if sid.is_some() { "composer-dock" } else { "draft" };
+    let fits = rune::memo::layout_with(panel, move |r| r[2] >= width + 2. * OFFSET).unwrap_or(false);
+    let slot = row().key("model-meter").w_full().max_w(width);
+    let gauge = dashboard(s, p, sid);
+    if fits {
+        dock.child(body).child(slot.h(0.).child(gauge.pin(None, None, Some(-OFFSET), Some(0.))))
+    } else {
+        // The plugin uses the space above the card when there is no right gutter.
+        dock.child(slot.justify_end().mb(8.).child(gauge)).child(body)
+    }
+}
+
+fn dashboard(s: &App, p: &Pal, sid: Option<&str>) -> El {
     let compact = s.narrow();
-    let size = if compact { 62. } else { 92. };
     let transcript = sid.and_then(|id| Tracked::untracked(&s.transcripts).get(id));
     let (total, percent, cost) =
         sid.map(|id| context::meter(s, id, transcript))
             .unwrap_or((Some(0), Some(0), 0.));
-    let ((name, image), (rate, estimate)) =
-        s.with_selection(|_, _, id, _| (portrait(id), speed(transcript, id)));
+    let ((name, image), (rate, estimate), brand) = s.with_selection(|_, _, id, _| {
+        (portrait(id), speed(transcript, id), opencode_pickers::provider_box::brand(p, "", id, 16.0))
+    });
     let green = Color::srgb(if p.dark { 0x46de99 } else { 0x008351 });
-    let blue = Color::srgb(if p.dark { 0x5fabff } else { 0x176bd5 });
-    let value = format!("{}{:.0}", if estimate { "≈" } else { "" }, rate);
+    let blue = Color::srgb(if p.dark { 0x64b4ff } else { 0x176bd5 });
+    let prefix = if estimate { "≈" } else { "" };
+    let value = if rate > 0.0 && rate < FULL_SPEED {
+        format!("{prefix}{rate:.1} tok/s")
+    } else {
+        format!("{prefix}{rate:.0} tok/s")
+    };
     let pct = percent.map_or_else(|| "—".into(), |v| format!("{v}%"));
     let tokens = total.map_or_else(|| "—".into(), |v| v.to_string());
     let tip = format!(
-        "输出 {value} tok/s（内圈满刻度 100） · 上下文 {pct} / {tokens} tokens · ${cost:.2}"
+        "输出 {value}（满刻度 100 tok/s） · 上下文 {pct} / {tokens} tokens · ${cost:.2}"
     );
-    let portrait_size = size - 25.;
+    let speed = row().gap(4.).px(6.).py(2.).radius(9.).center_y()
+        .fill(Color::srgb(if p.dark { 0x171b19 } else { 0xf3fbf6 }))
+        .children(brand)
+        .child(text(value).font(TextStyle::new(13., 400.).lh(18.)).color(green));
+    let inset = (METER_SIZE - PORTRAIT_SIZE) / 2.;
     let mut gauge = el()
         .key("model-mascot")
-        .size(size, size)
-        .radius(size / 2.)
-        .fill(p.bg_base)
+        .size(METER_SIZE, METER_SIZE)
+        .radius(METER_SIZE / 2.)
         .label(tip.clone())
         .help(tip)
         .help_above()
         .child(
             el().key(format!("mascot-{name}"))
-                .size(portrait_size, portrait_size)
-                .absolute(12.5, 12.5)
-                .clip_rounded(portrait_size / 2.)
+                .size(PORTRAIT_SIZE, PORTRAIT_SIZE)
+                .absolute(inset, inset)
+                .clip_rounded(PORTRAIT_SIZE / 2.)
                 .pixels_fit(&image, SurfaceFit::Fit),
         )
-        .child(arcs(size, rate.round(), percent.unwrap_or(0), green, blue));
+        .child(meter_rings(rate, percent, green, blue))
+        .child(row().pin(Some(0.), None, Some(0.), Some(0.)).center().child(speed));
     if sid.is_some() {
         gauge = gauge.role("button").hover(p.hover).press(p.pressed);
         gauge = if compact {
@@ -138,24 +165,5 @@ pub(super) fn beside(s: &App, p: &Pal, body: El, sid: Option<&str>, max_width: f
             gauge.on_press(context::toggle_context_panel)
         };
     }
-    let font = TextStyle::new(if compact { 9. } else { 10.5 }, 600.).lh(12.);
-    let label = row()
-        .center()
-        .gap(5.)
-        .child(text(value).font(font).color(green))
-        .child(text(pct).font(font).color(blue));
-    let badge = rune::col()
-        .key("model-meter")
-        .w(size)
-        .items_center()
-        .child(gauge)
-        .child(label);
-    row()
-        .key("composer-with-mascot")
-        .w_full()
-        .max_w(max_width + size + 10.)
-        .items_end()
-        .gap(10.)
-        .child(el().grow(1.).shrink().min_w(0.).child(body))
-        .child(badge)
+    gauge
 }

@@ -644,13 +644,9 @@ pub(in crate::shell::view) fn composer_dock_with(
         Route::Session { id, .. } | Route::Draft(id) => id.as_str(),
         _ => "none",
     };
-    // Keep the outer `"composer-dock"` spine tab-invariant (matching `"draft-composer"` in
-    // `draft.rs`) instead of wrapping the shared `RetainedRegion` inside a per-tab
-    // `region_with("composer-dock-{target}", ...)`. That preserves layout lookups on
-    // `"composer-dock"`, keeps `"composer-dock/queue-room"` adjacent for `grow_visible_tail_from`,
-    // isolates reusable above-composer regions from `has_retained`, and keeps `"prompt"` at one
-    // fixed node path across session tab switches (avoiding `MountNewPath` and moved-focus churn
-    // while `expand_retained` and `input_needs_sync` still reflect swapped draft text).
+    // Keep `composer-dock` and the retained prompt path stable across tabs for layout and focus.
+    // `grow_visible_tail_from` needs `queue-room` directly under the dock. Keep the reusable
+    // regions above the card separate from its `RetainedRegion` so they can still hit cache.
     let dock = col()
         .key("composer-dock")
         .transition(Transition::none())
@@ -746,12 +742,11 @@ pub(in crate::shell::view) fn composer_dock_with(
             Some(dh) => { let mut hex = [0u8; 16]; with_prefixed_key("composer-body-dock-", hex_u64(dh, &mut hex), build_body) }
         }
     };
-    let body = if missing || active_dock_region.is_some() { body } else {
-        super::super::mascot::beside(s, p, body, Some(target), session_view::style::dock_w())
-    };
-    // The quota tray's cache does not track model or effort changes.
-    let effort = (!missing && active_dock_region.is_none()).then(|| super::effort_row(s, p)).flatten();
-    dock.children(queue).children(above).children(plugin_before).children(effort).child(body)
+    let dock = dock.children(queue).children(above).children(plugin_before);
+    if missing || active_dock_region.is_some() { return dock.child(body); }
+    let width = session_view::style::dock_w();
+    let dock = dock.children(super::effort_row(s, p, width));
+    super::super::mascot::with_meter(s, p, Some(target), dock, body, width)
 }
 
 /// Retained palette guard paired with [`super::AttachQueueUntrackedGuard`] so deferred retained

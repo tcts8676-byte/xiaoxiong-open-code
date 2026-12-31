@@ -270,16 +270,16 @@ fn resolve_badge(
     }
 }
 
-pub(in crate::shell::view) fn effort_row(s: &App, p: &Pal) -> Option<El> {
+pub(in crate::shell::view) fn effort_row(s: &App, p: &Pal, max_width: f32) -> Option<El> {
     if !s.picker_model_presets() || s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() { return None; }
     let composer_w = rune::memo::layout_with("composer", |r| r[2])
-        .unwrap_or_else(|| session_view::style::dock_w());
+        .unwrap_or(max_width);
     let slider_w = (composer_w * 0.30).clamp(112.0, 260.0);
     let model = s.selection().model;
     let control = opencode_pickers::view::effort_slider_width::<App>(
         &s.composer_ext.pickers, p, &model, slider_w,
     )?;
-    Some(row().key("composer-effort-outside").w_full().max_w(session_view::style::dock_w())
+    Some(row().key("composer-effort-outside").w_full().max_w(max_width)
         .justify_end().mb(8.0).child(control))
 }
 

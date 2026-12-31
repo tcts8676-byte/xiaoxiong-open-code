@@ -44,6 +44,7 @@ impl SpeedMenu {
 /// Ephemeral UI state while the composer preset menu is open.
 #[derive(Clone, Debug, Default)]
 pub struct PresetMenuState {
+    pub(super) disclosure: super::list::Disclosure,
     pub(super) drag: super::reorder::State,
     pub active: String,
     pub tweak: FxHashMap<String, Preset>,
@@ -57,6 +58,7 @@ pub struct PresetMenuState {
 
 impl PresetMenuState {
     pub fn reset(&mut self) {
+        self.disclosure = Default::default();
         self.drag = Default::default();
         self.active.clear();
         self.tweak.clear();
@@ -170,7 +172,7 @@ pub fn listed_models(pk: &Pickers) -> Vec<&Model> {
         .collect()
 }
 
-pub(super) fn current_model_inner<'a>(pk: &'a Pickers, sel: &ModelRef) -> Option<&'a Model> {
+pub(crate) fn current_model_inner<'a>(pk: &'a Pickers, sel: &ModelRef) -> Option<&'a Model> {
     let std_key = pk.standard_key(&sel.key());
     pk.catalog.models.find_key(&std_key)
 }
@@ -456,7 +458,7 @@ fn format_row_id(prefix: &str, kind: &str, tail: &str) -> String {
     id
 }
 
-fn model_row_with_prefix<'a>(
+pub(super) fn model_row_with_prefix<'a>(
     pk: &Pickers,
     agent: &str,
     model: &'a Model,
@@ -631,7 +633,7 @@ pub(super) fn entries_inner<'a>(
             .iter()
             .filter(|m| !m.is_speed() && pk.visible(m))
             .filter_map(|model| {
-                let fields = [model.name.as_ref(), model.id(), model.group.as_ref()];
+                let fields = [model.name.as_ref(), model.id(), model.group.as_ref(), crate::family::label(pk, model)];
                 let whole = query.score(&fields).map(search::named);
                 if whole == Some(true) {
                     return Some((model, None, true));
@@ -733,6 +735,7 @@ pub fn rows<S: PickerHost>(s: &S) -> Vec<Row<'_>> {
 
 #[inline(never)]
 pub(super) fn active_row_in<'a, 'b>(entries: &'a [Entry<'b>], wanted: &str) -> Option<&'a Row<'b>> {
+    if wanted.starts_with("preset-") { return None; }
     let mut rows = entries.iter().flat_map(Entry::rows);
     let first = rows.next()?;
     if first.id == wanted || wanted.is_empty() {

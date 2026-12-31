@@ -52,6 +52,17 @@ pub(super) fn favorite_star(p: &Pal) -> El {
 
 /// The scrim, the dialog and the lit model's flyout, while the model picker is open.
 pub fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
+    if s.pickers().choosing_version() {
+        let dismiss = pop::scrim_with::<S>("picker-model-scrim", |s| s.knobs(), |s, tx| {
+            s.close_picker_with(crate::menu::CloseReason::Outside, tx);
+        }).press_on_down().press_focuses_below();
+        let [w, h] = rune::memo::layout_size("zoom").unwrap_or([1200.0, 800.0]);
+        let versions = dialog(s, p, false).w((w - 16.0).clamp(200.0, 320.0))
+            .max_h((h * 0.5).clamp(120.0, 358.0));
+        let menu = pop::place_pinned(s.knobs(), versions, "model-version", s.picker_presets_side(), rune::Align::Start, 6.0)
+            .anchored_in("picker-model-scrim");
+        return vec![dismiss, menu];
+    }
     let flyout = flyout::view(s, p);
     let has_flyout = flyout.is_some();
     // A press on the scrim closes it and hands focus back to the composer, as Desktop's picker
@@ -136,6 +147,12 @@ mod dialog_ops {
         fn wire_model_row(&self, row: El, key: &str) -> El {
             let pick = key.to_owned();
             let row = row.on_press(move |s: &mut S, tx: &mut Tx| s.choose_picker_tx(&pick, tx));
+            if <S as PickerHost>::pickers(self).choosing_version() {
+                let id = key.to_owned();
+                return row.on_hover_change(move |s: &mut S, inside, tx: &mut Tx| {
+                    if inside { s.pickers_mut().activate(id.clone()); tx.instant(); }
+                });
+            }
             hover::row::<S>(row, key).children(flyout::anchor(self, key))
         }
     }
@@ -196,19 +213,23 @@ fn dialog_inner(s: &dyn dialog_ops::DialogOps, p: &Pal, has_flyout: bool) -> El 
                 ),
         );
     }
-    let trailing: Vec<El> = s.model_actions().into_iter().map(|a| s.model_action(p, a)).collect();
+    let versions = pk.choosing_version();
+    let trailing = if versions { Vec::new() } else {
+        s.model_actions().into_iter().map(|a| s.model_action(p, a)).collect()
+    };
+    let surface = col().key("picker-model").role("dialog");
+    let surface = if versions {
+        surface.fill(p.layer1).elevate(p.floating).preserve_focus_on_press(true)
+    } else {
+        surface.a11y_modal().fill(p.bg_base).elevate(p.overlay)
+    };
     s.wire_dialog(
-        col()
-            .key("picker-model")
-            .role("dialog")
-            .a11y_modal()
+        surface
             .label_static(opencode_i18n::t!("dialog.model.select.title"))
             .w_full()
             .shrink()
             .min_h(0.0)
             .radius(LIST.radius())
-            .fill(p.bg_base)
-            .elevate(p.overlay)
             .transition(Transition::none())
             .motion(Spring::NONE)
             .instant_changes(),
@@ -325,7 +346,8 @@ fn memo_model_row<S: PickerHost>(
 ) -> El {
     let starred = item.group != FAVORITES && s.pickers().prefs.is_favorite(&item.key);
     let budget = s.model_budget(&item.key);
-    let effort = lit.then(|| {
+    let versions = s.pickers().choosing_version();
+    let effort = (lit && !versions).then(|| {
         let raw = s.model_effort(&item.key).unwrap_or_default();
         if is_default_effort(&raw) { opencode_i18n::t!("common.default").to_owned() } else { effort_label(&raw) }
     });
@@ -334,7 +356,7 @@ fn memo_model_row<S: PickerHost>(
     (TypeId::of::<S>(), p.theme, p.generation, p.dark, p.forced, p.readable).hash(&mut h);
     (opencode_i18n::locale().id(), opencode_i18n::direction() as u8).hash(&mut h);
     (item.key.as_str(), item.label.as_str(), item.group.as_str(), item.note.as_str(), item.free, item.latest).hash(&mut h);
-    (lit, selected, starred, has_flyout).hash(&mut h);
+    (lit, selected, starred, has_flyout, versions).hash(&mut h);
     (
         mark.as_ref().map(|r| (r.start, r.end)),
         budget.as_ref().map(|(label, reached)| (label.as_str(), *reached)),

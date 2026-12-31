@@ -25,7 +25,7 @@ const KEYS: &[Trigger] = &[
 
 const VARIANTS: &[(&str, usize)] = &[
     ("List", 0), ("Efforts", 1), ("Favorite", 2), ("Keyboard budget", 3), ("Manage", 4),
-    ("Starred", 5), ("Starred, searched", 6), ("Starred, ⌘F searching", 7),
+    ("Starred", 5), ("Starred, searched", 6), ("Starred, ⌘F searching", 7), ("Model versions", 8),
 ];
 
 /// The Starred variants' favorite: the free Nimbus 3, so its star sits beside Free.
@@ -43,7 +43,7 @@ fn open(s: &mut App, _: &mut Play<App>) {
     let model = |id: &str, provider: &str, name: &str| serde_json::json!({"id": id, "providerID": provider, "name": name, "variants": efforts, "cost": [{"input": 3.0}]});
     let free = |id: &str, provider: &str, name: &str| serde_json::json!({"id": id, "providerID": provider, "name": name, "variants": efforts, "cost": [{"input": 0.0}]});
     let variant = *s.fixture_run.variant;
-    let starred = variant >= 5;
+    let starred = (5..8).contains(&variant);
     let mut models = serde_json::json!([
         model("claude-opus-4-1", "opencode", "Claude Opus 4.1"),
         model("claude-sonnet-4-5", "opencode", "Claude Sonnet 4.5"),
@@ -55,6 +55,19 @@ fn open(s: &mut App, _: &mut Play<App>) {
         model("gemini-2.5-pro", "console-google", "Gemini 2.5 Pro"),
         model("grok-4", "xai", "Grok 4"),
     ]);
+    if variant == 8 && let Some(list) = models.as_array_mut() {
+        list.retain(|m| m["providerID"] == "openai" || m["id"] == "claude-opus-4-1");
+        list.extend([
+            model("deepseek-v3.2", "openai", "DeepSeek V3.2"),
+            model("deepseek-r1", "openai", "DeepSeek R1"),
+            serde_json::json!({"id": "deepseek-v4-pro", "providerID": "openai", "name": "DeepSeek V4 Pro",
+                "variants": [{"id": "high"}, {"id": "max"}], "cost": [{"input": 3.0}]}),
+            model("deepseek-v4-flash", "openai", "DeepSeek V4 Flash"),
+            model("deepseek-v3", "acme", "DeepSeek V3"),
+            serde_json::json!({"id": "gpt-5.6", "providerID": "openai", "name": "GPT-5.6", "family": "GPT", "variants": efforts, "cost": [{"input": 3.0}]}),
+            serde_json::json!({"id": "gpt-6.1", "providerID": "openai", "name": "GPT-6.1", "family": "GPT", "variants": efforts, "cost": [{"input": 3.0}]}),
+        ]);
+    }
     if starred && let Some(list) = models.as_array_mut() {
         list.extend([
             free("nimbus-3", "opencode", "Nimbus 3"),
@@ -68,7 +81,7 @@ fn open(s: &mut App, _: &mut Play<App>) {
     s.composer_ext.pickers.load_providers(&serde_json::json!([
         { "id": "opencode", "name": "Anomaly / OpenCode" },
         { "id": "github-copilot", "name": "GitHub Copilot" },
-        { "id": "openai", "name": "OpenAI" },
+        { "id": "openai", "name": if variant == 8 { "6a" } else { "OpenAI" } },
         { "id": "console-openai-test", "name": "Anomaly / RITB" },
         { "id": "console-moonshot-ai", "name": "Anomaly / Moonshot AI" },
         { "id": "console-google", "name": "Anomaly / Google" },
@@ -82,6 +95,9 @@ fn open(s: &mut App, _: &mut Play<App>) {
     s.choose_picker(CURRENT);
     // `Vec::from` moves the owned array in; `.to_vec()` would clone each `String` once more.
     s.composer_ext.pickers.prefs.recent = Vec::from(["console-openai-test:gpt-5", "openai:gpt-5-mini", "xai:grok-4"].map(str::to_owned));
+    if variant == 8 {
+        s.composer_ext.pickers.prefs.recent.clear();
+    }
     if variant == 2 {
         s.composer_ext.pickers.prefs.favorites = vec!["openai:gpt-5-mini".to_owned()];
     }
@@ -111,7 +127,7 @@ fn open(s: &mut App, _: &mut Play<App>) {
         s.close_picker(false);
         s.composer_ext.pickers.open_manage();
     }
-    if variant >= 6 {
+    if (6..8).contains(&variant) {
         *s.composer_ext.pickers.search = rune::TextEdit::new("nimbus");
         s.composer_ext.pickers.search.focused = true;
         s.composer_ext.pickers.query_changed();

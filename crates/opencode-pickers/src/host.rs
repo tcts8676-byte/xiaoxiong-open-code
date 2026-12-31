@@ -112,6 +112,8 @@ fn picker_current_ops(s: &dyn ops::HostOps, kind: Kind) -> String {
     match kind {
         Kind::Model => sel.model.key(),
         Kind::Agent => sel.agent,
+        Kind::Effort if s.picker_uses_presets() => crate::view::preset_effort(s.pickers(), &sel.model)
+            .filter(|id| !id.is_empty()).unwrap_or("default").to_owned(),
         Kind::Effort => if sel.model.variant.is_empty() { "default".into() } else { sel.model.variant },
         Kind::Speed => s.pickers().speed_of(&sel.model.key()).unwrap_or("standard").to_owned(),
         Kind::Project => s.picker_project_current(),
@@ -389,7 +391,8 @@ pub trait PickerHost: Sized + 'static {
                 let variants = pk.catalog.models.find_first_ref(&selection.model.provider, &selection.model.id);
                 if self.picker_uses_presets() {
                     let levels = variants.into_iter().flat_map(|m| m.effort_levels());
-                    return PickerItems::from_vec(levels.map(|v| Item::new(v.to_owned(), effort_label(v))).collect());
+                    return PickerItems::from_vec(super::presets::effort_scale(levels).into_iter()
+                        .map(|v| { let label = effort_label(&v); Item::new(v, label) }).collect());
                 }
                 PickerItems::from_vec(
                     std::iter::once(Item::new("default", opencode_i18n::t!("common.default")))
@@ -538,12 +541,16 @@ pub trait PickerHost: Sized + 'static {
     /// Opens `DialogSelectModel` filtered to `provider` (`DialogSelectModel provider="..."`,
     /// `opencode#69823`), bypassing the unpaid free-model dialog and preset popover.
     fn open_model_picker_for_provider(&mut self, provider: &str, tx: &mut Tx) {
+        self.open_filtered_models(crate::ProviderFilter::Provider(provider.to_owned()), tx);
+    }
+
+    fn open_filtered_models(&mut self, filter: crate::ProviderFilter, tx: &mut Tx) {
         self.picker_prepare_prefs();
         let pk = self.pickers_mut();
         if pk.open().is_some() {
             let _ = menu::step(&mut pk.menu, menu::Event::Close(menu::CloseReason::Replaced));
         }
-        pk.provider_filter = Some(provider.to_owned());
+        pk.provider_filter = Some(filter);
         pk.clear_items_cache();
         let eff = menu::step(
             &mut pk.menu,
@@ -559,6 +566,7 @@ pub trait PickerHost: Sized + 'static {
         self.apply_menu_effect(eff, tx);
         self.picker_model_opening(tx);
         if self.pickers().open() == Some(Kind::Model)
+            && !self.pickers().choosing_version()
             && let Some(key) = self.picker_active()
         {
             self.flyout_event(hover::machine::Event::Highlight { id: &key, option: None }, tx);
@@ -575,13 +583,16 @@ pub trait PickerHost: Sized + 'static {
         pk.clear_items_cache();
         let eff = {
             let st = &mut *pk.state;
+            let trigger = if matches!(st.provider_filter, Some(crate::ProviderFilter::Family { .. })) {
+                "model-version"
+            } else { Kind::Model.key() };
             st.provider_filter = None;
             st.collapsed_providers.clear();
             st.collapsed_providers.shrink_to(0);
             let was_model = matches!(st.menu, menu::State::Model);
             let mut eff = menu::step(&mut st.menu, menu::Event::Close(reason));
             if was_model && matches!(eff, menu::Effect::FocusComposer) && matches!(reason, menu::CloseReason::Escape | menu::CloseReason::Picked) && tx.system_screen_reader() {
-                eff = menu::Effect::ReturnTrigger { key: Kind::Model.key(), ring: tx.focus_visible() };
+                eff = menu::Effect::ReturnTrigger { key: trigger, ring: tx.focus_visible() };
             }
             st.hover = hover::Hover::fresh();
             st.header_menu.close();

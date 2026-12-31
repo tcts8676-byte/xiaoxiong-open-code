@@ -10,6 +10,7 @@ mod dock;
 mod keys;
 mod scroll;
 mod toolbar;
+pub(super) use toolbar::effort_row;
 pub(super) mod touch;
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "web-preview"))]

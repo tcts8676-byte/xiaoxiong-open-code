@@ -112,12 +112,12 @@ impl PickerHost for App {
     }
     fn picker_uses_drawer(&self, kind: Kind) -> bool {
         kind != Kind::Project
+            && !(kind == Kind::Model && self.picker_uses_presets())
             && (session_view::style::narrow() || (kind == Kind::Agent && self.web_touch_composer()))
     }
     fn picker_model_presets(&self) -> bool {
-        // Narrow windows use the drawer. Empty and free-only catalogs keep the connection flow.
-        !self.narrow()
-            && !self.composer_ext.pickers.catalog.models.is_empty()
+        // Browse providers with the same menu at every width. Narrow version lists use a drawer.
+        !self.composer_ext.pickers.catalog.models.is_empty()
             && self.composer_ext.pickers.has_paid_provider()
     }
     fn picker_number_hints(&self) -> bool {

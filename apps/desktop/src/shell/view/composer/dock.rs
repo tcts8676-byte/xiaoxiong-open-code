@@ -749,7 +749,9 @@ pub(in crate::shell::view) fn composer_dock_with(
     let body = if missing || active_dock_region.is_some() { body } else {
         super::super::mascot::beside(s, p, body, Some(target), session_view::style::dock_w())
     };
-    dock.children(queue).children(above).children(plugin_before).child(body)
+    // The quota tray's cache does not track model or effort changes.
+    let effort = (!missing && active_dock_region.is_none()).then(|| super::effort_row(s, p)).flatten();
+    dock.children(queue).children(above).children(plugin_before).children(effort).child(body)
 }
 
 /// Retained palette guard paired with [`super::AttachQueueUntrackedGuard`] so deferred retained

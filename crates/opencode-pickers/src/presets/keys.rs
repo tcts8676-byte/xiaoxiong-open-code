@@ -242,7 +242,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         KeyAction::ToggleFavorite => {
-            if let Some(id) = ops::active_row(s).map(|r| r.id) {
+            if let Some(id) = ops::active_row(s).filter(|r| !r.is_catalog_row()).map(|r| r.id) {
                 ops::toggle_favorite_row(s, &id, tx);
             }
             true
@@ -274,6 +274,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         KeyAction::PickActive => {
+            if ops::toggle_active_heading(s, tx) { return true; }
             let preset = if s.pickers().search.preedit().is_none() {
                 ops::active_row(s).map(|r| r.preset)
             } else {
@@ -290,7 +291,16 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         KeyAction::StepEffort(delta) => {
-            let stepped = ops::active_row(s).and_then(|row| {
+            if delta > 0 && ops::toggle_active_heading(s, tx) { return true; }
+            if delta < 0 && s.pickers().search.text.is_empty()
+                && let super::list::Disclosure::Open(id) = &s.pickers().preset_menu.disclosure
+                && (s.pickers().preset_menu.active == *id || s.pickers().preset_menu.active.starts_with(super::list::CATALOG))
+            {
+                let key = id.clone();
+                ops::toggle_section(s, &key, tx);
+                return true;
+            }
+            let stepped = ops::active_row(s).filter(|r| !r.is_catalog_row()).and_then(|row| {
                 let scale = effort_scale(row.model.effort_levels());
                 let current = row.preset.variant.as_deref();
                 step_effort(&scale, current, delta).filter(|v| Some(v.as_str()) != current)

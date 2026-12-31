@@ -1,18 +1,70 @@
-//! Favorites, Recent, then every model by account. Keep them together so the full catalog
-//! is reachable without switching views (`packages/app/src/providers/models/preset-menu.tsx`).
+//! Browse providers and pick a maker. Search and the two shortcut sections keep concrete rows.
 
 use std::collections::HashSet;
 
 use super::actions::ops;
 use super::state::{
-    Entry, Heading, Row, RowKind, ValidPreset, by_provider, catalog_row_with_prefix, group_rows, listed_models,
-    model_row,
+    Entry, Heading, Row, RowKind, ValidPreset, model_row, model_row_with_prefix,
 };
 use super::{Preset, same_preset};
-use crate::{PickerHost, Pickers};
+use crate::{Model, PickerHost, Pickers, family};
+use rustc_hash::FxHashMap;
 
-/// What starts the id of a row in the account groups. A favorite or a recent model has a row
-/// there too, in its place among its account's models, so starring one moves nothing below.
+#[derive(Clone, Debug, Default)]
+pub(super) enum Disclosure {
+    #[default]
+    Shut,
+    Open(String),
+}
+
+impl Disclosure {
+    pub(super) fn shows(&self, key: &str) -> bool {
+        matches!(self, Self::Open(id) if id == key)
+    }
+
+    pub(super) fn step(&mut self, key: &str) {
+        *self = if self.shows(key) { Self::Shut } else { Self::Open(key.to_owned()) };
+    }
+}
+
+fn providers<'a>(pk: &'a Pickers, agent: &str) -> Vec<Entry<'a>> {
+    let mut groups: FxHashMap<&str, &Model> = FxHashMap::default();
+    for m in pk.catalog.models.iter().filter(|m| !m.is_speed() && pk.prefs.visibility(&m.key) != Some(false)) {
+        groups.entry(m.provider()).or_insert(m);
+    }
+    let mut providers: Vec<_> = groups.into_values().collect();
+    providers.sort_unstable_by(|a, b| crate::host::cmp_provider_rank(a, b).then_with(|| a.provider().cmp(b.provider())));
+    providers.into_iter().map(|m| {
+        let heading = Heading::Account(m.provider());
+        let label = if m.group.is_empty() { m.provider() } else { &m.group };
+        let rows = if pk.preset_menu.disclosure.shows(&super::view::heading_key(heading)) {
+            families(pk, agent, m.provider())
+        } else { Vec::new() };
+        Entry::Section { heading, label: label.to_owned(), rows }
+    }).collect()
+}
+
+fn families<'a>(pk: &'a Pickers, agent: &str, provider: &str) -> Vec<Row<'a>> {
+    let mut best: FxHashMap<String, &Model> = FxHashMap::default();
+    for m in pk.catalog.models.iter().filter(|m| m.provider() == provider && !m.is_speed() && pk.prefs.visibility(&m.key) != Some(false)) {
+        let group = family::pref_key(provider, family::label(pk, m));
+        let saved = pk.prefs.family_model(&group);
+        let chosen = best.entry(group).or_insert(m);
+        if saved == Some(m.key.as_ref()) || (saved != Some(chosen.key.as_ref()) && family::highest_first(m, chosen).is_lt()) {
+            *chosen = m;
+        }
+    }
+    let mut models: Vec<_> = best.into_values().collect();
+    models.sort_unstable_by(|a, b| {
+        let name = |m| family::label(pk, m);
+        (name(a) != "OpenAI", name(a)).cmp(&(name(b) != "OpenAI", name(b)))
+    });
+    models.into_iter().map(|m| {
+        model_row_with_prefix(pk, agent, m, pk.prefs.speed(&m.key).map(str::to_owned), CATALOG)
+    }).collect()
+}
+
+/// Distinguish a family row from direct model choices in search, Favorites and Recent.
 pub const CATALOG: &str = "all:";
 
 /// Recent rows: few enough that the first account's models show under them without scrolling.
@@ -50,7 +102,7 @@ pub fn recent_at_open<S: PickerHost>(s: &S) -> Vec<String> {
     recent_at_open_ops(s)
 }
 
-/// The list with nothing typed: Favorites, Recent, then every model by account.
+/// With nothing typed, every section starts folded, including the shortcut sections.
 pub(super) fn entries<'a>(
     pk: &'a Pickers,
     agent: &str,
@@ -87,32 +139,22 @@ pub(super) fn entries<'a>(
         recent.push(row);
     }
 
-    let mut out = Vec::new();
+    let mut out = providers(pk, agent);
+    let shown = |h| pk.preset_menu.disclosure.shows(&super::view::heading_key(h));
     if !favorites.is_empty() {
         out.push(Entry::Section {
             heading: Heading::Favorites,
             label: opencode_i18n::t!("model.presets.view.presets").to_owned(),
-            rows: favorites,
+            rows: if shown(Heading::Favorites) { favorites } else { Vec::new() },
         });
     }
     if !recent.is_empty() {
         out.push(Entry::Section {
             heading: Heading::Recent,
             label: opencode_i18n::t!("dialog.model.recent").to_owned(),
-            rows: recent,
+            rows: if shown(Heading::Recent) { recent } else { Vec::new() },
         });
     }
-
-    // Keep account groups stable when starring a model. Offers appear on their own rows.
-    let mut listed = by_provider(pk, &[], listed_models(pk));
-    // OpenCode's free models last, as the model dialog lists them (`opencode#66847`): their
-    // provider is the Console's own, whose first model by name would else decide which leads.
-    listed.sort_by_key(|model| model.free());
-    let models: Vec<Row<'a>> = listed
-        .into_iter()
-        .map(|model| catalog_row_with_prefix(pk, agent, valid, model, None, CATALOG))
-        .collect();
-    out.extend(group_rows(pk, models));
 
     out
 }

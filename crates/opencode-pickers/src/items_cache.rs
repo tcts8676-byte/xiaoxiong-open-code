@@ -150,7 +150,7 @@ impl ModelItemsStamp {
 struct CachedModelItems {
     stamp: ModelItemsStamp,
     query: String,
-    provider_filter: Option<String>,
+    provider_filter: Option<crate::ProviderFilter>,
     current_provider: String,
     current_id: String,
     items: PickerItems,
@@ -170,7 +170,7 @@ impl ModelItemsCache {
         &self,
         stamp: &ModelItemsStamp,
         query: &str,
-        provider_filter: Option<&str>,
+        provider_filter: Option<&crate::ProviderFilter>,
         current_provider: &str,
         current_id: &str,
     ) -> Option<PickerItems> {
@@ -178,7 +178,7 @@ impl ModelItemsCache {
         let entry = borrow.as_ref()?;
         if entry.stamp == *stamp
             && entry.query == query
-            && entry.provider_filter.as_deref() == provider_filter
+            && entry.provider_filter.as_ref() == provider_filter
             && entry.current_provider == current_provider
             && entry.current_id == current_id
         {
@@ -192,7 +192,7 @@ impl ModelItemsCache {
         &self,
         stamp: ModelItemsStamp,
         query: &str,
-        provider_filter: Option<&str>,
+        provider_filter: Option<&crate::ProviderFilter>,
         current_provider: &str,
         current_id: &str,
         items: PickerItems,
@@ -202,7 +202,7 @@ impl ModelItemsCache {
             Some(entry) => {
                 entry.stamp = stamp;
                 query.clone_into(&mut entry.query);
-                entry.provider_filter = provider_filter.map(str::to_owned);
+                entry.provider_filter = provider_filter.cloned();
                 current_provider.clone_into(&mut entry.current_provider);
                 current_id.clone_into(&mut entry.current_id);
                 entry.items = items;
@@ -211,7 +211,7 @@ impl ModelItemsCache {
                 *borrow = Some(CachedModelItems {
                     stamp,
                     query: query.to_owned(),
-                    provider_filter: provider_filter.map(str::to_owned),
+                    provider_filter: provider_filter.cloned(),
                     current_provider: current_provider.to_owned(),
                     current_id: current_id.to_owned(),
                     items,
@@ -235,7 +235,7 @@ impl Pickers {
         let state = &*self.state;
         let query = self.search.text.as_str();
         let stamp = ModelItemsStamp::capture(self, cat, state);
-        let provider_filter = state.provider_filter.as_deref();
+        let provider_filter = state.provider_filter.as_ref();
         if let Some(hit) = state.items_cache.get(&stamp, query, provider_filter, current_provider, current_id) {
             return hit;
         }
@@ -261,7 +261,7 @@ impl Pickers {
         let mut total = s
             .provider_filter
             .as_ref()
-            .map_or(0, String::capacity)
+            .map_or(0, crate::ProviderFilter::bytes)
             .saturating_add(Tracked::untracked(&self.search).text.capacity())
             .saturating_add(s.selections.estimated_bytes())
             .saturating_add(s.prefs.estimated_bytes())
@@ -327,7 +327,7 @@ impl Pickers {
         {
             total = total
                 .saturating_add(entry.query.capacity())
-                .saturating_add(entry.provider_filter.as_ref().map_or(0, String::capacity))
+                .saturating_add(entry.provider_filter.as_ref().map_or(0, crate::ProviderFilter::bytes))
                 .saturating_add(entry.current_provider.capacity())
                 .saturating_add(entry.current_id.capacity())
                 .saturating_add(entry.items.len().saturating_mul(size_of::<Item>()));

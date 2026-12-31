@@ -28,6 +28,7 @@ fn list_section_inner(
     active: Option<&Row<'_>>,
     current: Option<&Preset>,
     max_h: f32,
+    toggle: &dyn Fn(El, String) -> El,
     render_row: &dyn Fn(PresetRowData<'_>) -> El,
 ) -> El {
     let (_, speed_rest) = speed_query(query);
@@ -99,33 +100,44 @@ fn list_section_inner(
                     let h = heading_height(index);
                     // The section bounds push the pinned heading out as the next one arrives.
                     // Keep the scroll anchor on the section's unpinned origin when starring.
-                    let mut group = col().key(heading_key(*heading)).role("group").label(label.clone()).w_full().child(
-                        row()
+                    let id = heading_key(*heading);
+                    let mut header = row()
                             .key("heading")
                             .sticky_top(0.0)
                             .fill(p.layer1)
                             .w_full()
                             .h(h)
-                            .px(8.0)
-                            .pb(7.0)
-                            .items_end()
-                            .child(
-                                text(label.clone())
-                                    .font(HEADING)
-                                    .color(p.muted)
-                                    .help_when_truncated(label)
-                                    .help_above()
-                                    .truncate_fade()
-                                    .shrink()
-                                    .min_w(0.0),
-                            ),
-                    );
+                            .px(8.0);
+                    if query.is_empty() {
+                        let open = pk.preset_menu.disclosure.shows(&id);
+                        let focused = pk.preset_menu.active == id || (pk.preset_menu.active.is_empty() && active.is_none() && index == 0);
+                        let arrow = opencode_ui::style::turn_icon(
+                            icon(&rune_theme_opencode::icons::CHEVRON_DOWN, 14.0).color(p.icon_muted),
+                            if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 },
+                        );
+                        header = header.key(format!("model-presets-row-{id}"))
+                            .role("button").label(label.clone()).expanded(open).center_y().gap(7.0)
+                            .radius(5.0).hover(p.hover).preserve_focus_on_press(true)
+                            .child(arrow.mirror_in_rtl().a11y_hidden());
+                        if focused { header = header.fill(p.pressed); }
+                        header = toggle(header, id.clone());
+                    } else {
+                        header = header.pb(7.0).items_end();
+                    }
+                    let title = text(label.clone()).font(if query.is_empty() { ROW_TEXT } else { HEADING })
+                        .color(if query.is_empty() { p.text } else { p.muted })
+                        .help_when_truncated(label).help_above().truncate_fade().shrink().min_w(0.0);
+                    let mut group = col().key(id).role("group").label(label.clone()).w_full().child(header.child(title));
                     y += h;
                     let mut skipped = None;
                     for (idx, r) in rows.iter().enumerate() {
                         slot += 1;
                         let is_active = active.is_some_and(|a| a.id == r.id);
-                        let is_cur = same_preset(Some(&r.preset), current);
+                        let is_cur = if r.is_catalog_row() {
+                            current.is_some_and(|c| c.provider_id == r.model.provider()
+                                && pk.catalog.models.find_ref(&c.provider_id, &c.model_id).is_some_and(|m|
+                                    crate::family::label(pk, m).eq_ignore_ascii_case(crate::family::label(pk, r.model))))
+                        } else { same_preset(Some(&r.preset), current) };
                         let drag = match (heading, r.kind) {
                             (Heading::Favorites, RowKind::Preset(i)) if rows.len() > 1 => {
                                 Some((i, pk.preset_menu.drag.placement(i)))
@@ -246,6 +258,9 @@ pub(super) fn list_section<S: PickerHost>(
         active,
         current,
         max_h,
+        &|header, id| header.on_press(move |s: &mut S, tx: &mut Tx| {
+            crate::presets::actions::ops::toggle_section(s, &id, tx);
+        }),
         &|mut data| {
             if !numbers {
                 data.number = None;

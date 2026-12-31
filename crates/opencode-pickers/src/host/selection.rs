@@ -31,7 +31,12 @@ fn apply_ops(host: &mut dyn ops::HostOps, kind: Kind, key: &str) -> bool {
             // whole catalog `Model` (name, variants, key).
             m.id().clone_into(&mut selected.model.id);
             m.provider().clone_into(&mut selected.model.provider);
-            pk.prefs.picked(&std_key);
+            if let Some(crate::ProviderFilter::Family { provider, label }) = &pk.provider_filter {
+                let group = crate::family::pref_key(provider, label);
+                pk.prefs.picked_version(group, &std_key);
+            } else {
+                pk.prefs.picked(&std_key);
+            }
             let staged = pk.staged.get(key).cloned();
             match staged {
                 Some(staged) => {

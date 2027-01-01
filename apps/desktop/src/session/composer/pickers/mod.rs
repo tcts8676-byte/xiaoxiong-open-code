@@ -47,7 +47,8 @@ impl PickerHost for App {
         crate::model_prefs::ensure_loaded(self);
     }
     fn picker_provider_mark(&self, p: &crate::palette::Pal, provider: &str) -> Option<rune::El> {
-        Some(crate::widgets::provider_mark(provider, p.icon))
+        opencode_pickers::provider_box::brand(p, provider, "", 16.0)
+            .or_else(|| Some(crate::widgets::provider_mark(provider, p.icon)))
     }
     fn picker_scope(&self) -> String {
         // Each draft tab has its own picks, as official's drafts do (`composer/persistence.tsx`,
@@ -117,12 +118,12 @@ impl PickerHost for App {
     }
     fn picker_uses_drawer(&self, kind: Kind) -> bool {
         kind != Kind::Project
+            && !(kind == Kind::Model && self.picker_uses_presets())
             && (session_view::style::narrow() || (kind == Kind::Agent && self.web_touch_composer()))
     }
     fn picker_model_presets(&self) -> bool {
-        // Narrow windows use the drawer. Empty and free-only catalogs keep the connection flow.
-        !self.narrow()
-            && !self.composer_ext.pickers.catalog.models.is_empty()
+        // Browse providers with the same menu at every width. Narrow version lists use a drawer.
+        !self.composer_ext.pickers.catalog.models.is_empty()
             && self.composer_ext.pickers.has_paid_provider()
     }
     fn picker_number_hints(&self) -> bool {

@@ -5,7 +5,7 @@ mod details;
 mod rows;
 mod sections;
 
-use opencode_kit::model::{Model, ModelRef, effort_label};
+use opencode_kit::model::{Model, ModelRef};
 use opencode_ui::palette::{Elevate as _, Pal};
 use opencode_ui::popover as pop;
 use opencode_ui::style::UI;
@@ -13,10 +13,10 @@ use rune::{Align, Color, El, KeyPlatform, Spring, TextStyle, Transition, Tx, col
 
 use super::actions::ops as preset_ops;
 use super::state::{Row, SpeedEvent, SpeedMenu, active_row_in, current_model_inner, integration_of};
-use super::{BOLT, CLOCK, Offer, Speed, bolts_of, maker_of, provider_display_name, speed_name};
+use super::{BOLT, CLOCK, Offer, Speed, bolts_of, provider_display_name, speed_name};
 use crate::{Kind, PickerHost, Pickers, menu};
 
-const MENU_W: f32 = 480.0; // dialog-size: ok (a popover's width, not a modal dialog)
+const MENU_W: f32 = 480.0;
 const LIST_MAX_H: f32 = 358.0;
 
 const BUTTON: TextStyle = UI.lh(20.0);
@@ -46,21 +46,14 @@ pub(super) fn keys_label(parts: &[&str]) -> String {
 }
 
 fn maker_icon(p: &Pal, pk: &crate::Pickers, model: &Model) -> El {
-    let fam = pk.catalog.models.family(&model.key);
-    // Claude Agent lists Claude Code's own ids, an alias ("fable") or a full id
-    // ("claude-fable-5"), and gives no family but Haiku's (`claude-agent/provider.ts`). So only
-    // its full ids named their maker and its aliases fell back to the provider's mark: Fable 5.2
-    // wore Claude's logo beside a Fable 5 wearing Anthropic's. Every model it serves is
-    // Anthropic's. Desktop's `makerOf` has the same gap, which is plainly a bug: the icon is the
-    // maker's "so a model looks the same whichever provider serves it".
-    let glyph = maker_of(model.id(), fam)
-        .or_else(|| (model.provider() == "claude-agent").then_some("anthropic"))
-        .and_then(|maker| opencode_ui::provider_mark::icon_for(maker, None, None))
+    let maker = crate::family::maker(pk, model).unwrap_or(model.provider());
+    let glyph = opencode_ui::provider_mark::icon_for(maker, None, None)
         .unwrap_or_else(|| opencode_ui::provider_mark::mark(&model.key));
     el().key("preset-icon")
         .size(14.0, 14.0)
         .center()
-        .child(icon(glyph, 14.0).color(p.icon_muted))
+        .child(crate::provider_box::brand(p, maker, model.id(), 14.0)
+            .unwrap_or_else(|| icon(glyph, 14.0).color(p.icon_muted)))
 }
 
 const SPEED_SIZE: f32 = 11.0;
@@ -126,31 +119,24 @@ struct TriggerLabel<'a> {
     provider: Option<&'a str>,
     full: Option<&'a str>,
     go: bool,
-    effort: Option<String>,
     speed: Option<(&'a str, u8)>,
 }
 
 // Toolbar folding must measure the same parts as the visible and accessible labels.
 fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef) -> TriggerLabel<'a> {
     let item = current_model_inner(pk, sel).filter(|_| pk.is_model_available(sel));
-    let mut name = pk.model_name(sel);
-    if pk.catalog.models.find_ref(&sel.provider, &sel.id).is_some_and(Model::free)
-        && !super::free::has_free_word(&name)
-    {
-        crate::view::push_label_part(&mut name, opencode_i18n::t!("model.tag.free"));
-    }
-    let variant = crate::normalized_variant(&sel.variant);
+    let name = item.map_or_else(|| pk.model_name(sel), |m| crate::family::label(pk, m).to_owned());
     let speed = item.and_then(|model| {
         let speed = pk.speed_of(&sel.key())?;
         Some((speed, bolts_of(speed, &pk.speeds_for(&model.key))))
     });
     let full = full_provider(pk, sel);
     TriggerLabel {
+        provider: full.and_then(|provider| visible_provider(pk, sel, provider))
+            .filter(|provider| !provider.eq_ignore_ascii_case(&name)),
         name,
-        provider: full.and_then(|name| visible_provider(pk, sel, name)),
         full,
         go: crate::go_badge::is_go(&sel.provider),
-        effort: (item.is_some() && !variant.is_empty()).then(|| effort_label(variant)),
         speed,
     }
 }
@@ -158,13 +144,16 @@ fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef) -> TriggerLabel<'a> {
 /// Composer trigger for the model preset menu (`ModelPresetControl`).
 #[inline]
 pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
-    trigger_for(s, p, &s.selection().model, chevron)
+    toolbar_trigger(s, p, chevron, false)
 }
 
-pub(crate) fn trigger_for<S: PickerHost>(s: &S, p: &Pal, sel: &ModelRef, chevron: bool) -> El {
-    let label = trigger_label(s.pickers(), sel);
-    let open = s.pickers().target.is_none() && s.pickers().open() == Some(Kind::Model);
-    let button = trigger_inner(p, label, chevron, open);
+/// In a narrow composer keep the maker's mark and give the version the remaining space.
+pub fn toolbar_trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool, compact: bool) -> El {
+    let sel = s.selection();
+    let label = trigger_label(s.pickers(), &sel.model);
+    let open = s.pickers().open() == Some(Kind::Model) && s.picker_uses_presets();
+    let logo = current_model_inner(s.pickers(), &sel.model).map(|m| maker_icon(p, s.pickers(), m));
+    let button = trigger_inner(p, label, chevron, open, s.picker_uses_drawer(Kind::Model), logo, compact);
     button.on_press(|s: &mut S, tx: &mut Tx| {
         let pointer = !tx.by_keys() && !tx.focus_visible() && tx.focused() == Some(Kind::Model.key());
         let gesture = if pointer {
@@ -177,9 +166,9 @@ pub(crate) fn trigger_for<S: PickerHost>(s: &S, p: &Pal, sel: &ModelRef, chevron
     })
 }
 
-fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool) -> El {
-    let TriggerLabel { name, provider, full, go, effort, speed } = label;
-    let has_trailing = effort.is_some() || speed.is_some();
+fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, drawer: bool, logo: Option<El>, compact: bool) -> El {
+    let TriggerLabel { name, provider, full, go, speed } = label;
+    let has_trailing = speed.is_some();
     let mut current = crate::view::model_path(full, &name);
     let mut words = row().key("preset-trigger-words").shrink().min_w(0.0).gap(6.0).center_y();
     let name_el = crate::view::model_words(p, provider, &name, BUTTON, p.text);
@@ -195,20 +184,20 @@ fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool) ->
     } else {
         name_el
     };
-    words = words.child(name_el);
-    if let Some(label) = effort {
-        crate::view::push_label_part(&mut current, &label);
-        words = words.child(
-            text(label).key("preset-variant").font(BUTTON).color(effort_ink(p)).shrink_by(1000.0).truncate_fade(),
-        );
-    }
+    let icon_only = compact && logo.is_some();
+    words = words.children(logo).children((!icon_only).then_some(name_el));
     if let Some((sp, bolts)) = speed {
         crate::view::push_label_part(&mut current, &speed_name(Some(sp)));
         words = words.child(speed_icon(p, bolts));
     }
     let button = crate::chrome::ghost_with(p, Kind::Model.key(), words, chevron, open);
+    let button = if icon_only { button.px(7.0) } else { button };
     let mut button = crate::view::apply_trigger_label(button, Kind::Model.choose_label(), &current)
-        .has_popup(rune::HasPopup::Dialog)
+        .has_popup(if drawer {
+            rune::HasPopup::Dialog
+        } else {
+            rune::HasPopup::Menu
+        })
         .expanded(open)
         .motion(Spring::NONE)
         .preserve_focus_on_press(true);
@@ -226,14 +215,12 @@ fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool) ->
 /// Measured `[no_chevron, chevron]` width of the preset trigger for narrow toolbar folding.
 pub fn trigger_label_w<S: PickerHost>(s: &S, measure: impl Fn(&str) -> f32) -> [f32; 2] {
     let sel = s.selection();
-    trigger_width(trigger_label(s.pickers(), &sel.model), &measure)
+    let mark = current_model_inner(s.pickers(), &sel.model).is_some();
+    trigger_width(trigger_label(s.pickers(), &sel.model), &measure).map(|w| if mark { w + 20.0 } else { w })
 }
 
 fn trigger_width(label: TriggerLabel<'_>, measure: &dyn Fn(&str) -> f32) -> [f32; 2] {
     let mut w = crate::view::model_words_w(label.provider, &label.name, measure);
-    if let Some(effort) = &label.effort {
-        w += 6.0 + measure(effort);
-    }
     if let Some((_, bolts)) = label.speed {
         w += 6.0 + SPEED_SIZE;
         if bolts > 1 {
@@ -241,7 +228,7 @@ fn trigger_width(label: TriggerLabel<'_>, measure: &dyn Fn(&str) -> f32) -> [f32
         }
     }
     if label.go {
-        let trailing = label.effort.is_some() || label.speed.is_some();
+        let trailing = label.speed.is_some();
         return [w + crate::go_badge::room(false), w + crate::go_badge::room(!trailing)];
     }
     [w, w]
@@ -278,7 +265,6 @@ mod layer_ops {
         fn knobs(&self) -> &Knobs;
         fn number_hints(&self) -> bool;
         fn presets_side(&self) -> Side;
-        fn anchor(&self) -> std::borrow::Cow<'static, str>;
         fn scrim(&self) -> El;
         fn search_header(&self, p: &Pal, active_desc: String) -> El;
         fn list_section(&self, p: &Pal, args: ListSectionArgs<'_, '_>) -> El;
@@ -293,7 +279,6 @@ mod layer_ops {
         fn knobs(&self) -> &Knobs { <S as PickerHost>::knobs(self) }
         fn number_hints(&self) -> bool { self.picker_number_hints() }
         fn presets_side(&self) -> Side { self.picker_presets_side() }
-        fn anchor(&self) -> std::borrow::Cow<'static, str> { self.picker_anchor(crate::Kind::Model) }
         fn scrim(&self) -> El {
             pop::scrim_with::<S>(
                 "picker-presets-dismiss",
@@ -381,6 +366,7 @@ fn layer_inner(
             SpeedMenu::Open(index) if !active_speeds.is_empty() => super::ordered_speeds(&active_speeds)
                 .get(index)
                 .map(|speed| super::tune::option_key(speed.as_deref())),
+            _ if pk.preset_menu.active.starts_with("preset-") => Some(format!("model-presets-row-{}", pk.preset_menu.active)),
             _ => active.map(|r| format!("model-presets-row-{}", r.id)),
         };
         let search_bar = ops.search_header(p, active_desc.unwrap_or_default());
@@ -395,7 +381,7 @@ fn layer_inner(
             },
         );
         let tune = active
-            .filter(|row| row.model.effort_levels().next().is_some() || !active_speeds.is_empty())
+            .filter(|row| (!row.is_catalog_row() && row.model.effort_levels().next().is_some()) || !active_speeds.is_empty())
             .map(|row| ops.tune_bar(p, row, &active_speeds, menu_w));
         if pk.preset_menu.speed_menu.is_open()
             && let Some(row) = active
@@ -419,8 +405,7 @@ fn layer_inner(
         .wire_surface(
             col()
                 .key("model-presets")
-                // A search field, a listbox and tuning buttons: a non-modal dialog, not a menu.
-                .role("dialog")
+                .role("menu")
                 .label_static(opencode_i18n::t!("model.presets.label"))
                 .w(menu_w)
                 .radius(8.0)
@@ -437,7 +422,7 @@ fn layer_inner(
     // its default flip (`preset-menu.tsx:297`), which is plainly a bug here: on a new session
     // the short Favorites list fits above the composer and a search's longer one doesn't, so
     // the menu jumped over its trigger between two keystrokes.
-    let anchored = pop::place_pinned(ops.knobs(), surface, &ops.anchor(), ops.presets_side(), Align::Start, 6.0)
+    let anchored = pop::place_pinned(ops.knobs(), surface, Kind::Model.key(), ops.presets_side(), Align::Start, 6.0)
         .anchored_in("picker-presets-dismiss");
     let mut out = vec![scrim, anchored];
 

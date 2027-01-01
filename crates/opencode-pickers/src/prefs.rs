@@ -29,6 +29,8 @@ pub struct ModelPrefs {
     /// The speed last chosen for each model, by `provider:id` (`ModelState.speed`, keyed
     /// `provider/model` there; absent means standard speed).
     speeds: BTreeMap<String, String>,
+    /// Only explicit version picks override the highest available release in a group.
+    family_models: BTreeMap<String, String>,
     write: Option<Write>,
 }
 
@@ -52,7 +54,10 @@ impl ModelPrefs {
         let speeds = v["speed"].as_object().into_iter().flatten()
             .filter_map(|(k, speed)| Some((k.split_once('/').map(|(p, m)| [p, ":", m].concat())?, speed.as_str()?.to_owned())))
             .collect();
-        ModelPrefs { favorites: keys(&v["favorite"]), recent, user, variants, speeds, write }
+        let family_models = v["familyModels"].as_object().into_iter().flatten()
+            .filter_map(|(k, model)| Some((k.clone(), model.as_str()?.to_owned())))
+            .collect();
+        ModelPrefs { favorites: keys(&v["favorite"]), recent, user, variants, speeds, family_models, write }
     }
 
     pub fn is_favorite(&self, key: &str) -> bool {
@@ -131,6 +136,16 @@ impl ModelPrefs {
             self.favorites.insert(0, key.to_owned());
         }
         self.save();
+    }
+
+    pub(crate) fn family_model(&self, group: &str) -> Option<&str> {
+        self.family_models.get(group).map(String::as_str)
+    }
+
+    /// Save the group choice and Recent with a single preference write.
+    pub(crate) fn picked_version(&mut self, group: String, key: &str) {
+        self.family_models.insert(group, key.to_owned());
+        self.picked(key);
     }
 
     /// A pick: first in Recent, once.
@@ -239,8 +254,7 @@ impl ModelPrefs {
                     .saturating_mul(size_of::<(String, String)>().saturating_mul(2)),
             )
             .saturating_add(
-                self.speeds
-                    .len()
+                self.speeds.len().saturating_add(self.family_models.len())
                     .saturating_mul(size_of::<(String, String)>().saturating_mul(2)),
             );
         for s in &self.favorites {
@@ -255,7 +269,7 @@ impl ModelPrefs {
         for (k, v) in &self.variants {
             total = total.saturating_add(k.capacity()).saturating_add(v.capacity());
         }
-        for (k, v) in &self.speeds {
+        for (k, v) in self.speeds.iter().chain(&self.family_models) {
             total = total.saturating_add(k.capacity()).saturating_add(v.capacity());
         }
         total
@@ -276,7 +290,7 @@ fn estimated_json_bytes(prefs: &ModelPrefs) -> usize {
     for (k, v) in &prefs.variants {
         total = total.saturating_add(k.len()).saturating_add(v.len()).saturating_add(6);
     }
-    for (k, v) in &prefs.speeds {
+    for (k, v) in prefs.speeds.iter().chain(&prefs.family_models) {
         total = total.saturating_add(k.len()).saturating_add(v.len()).saturating_add(6);
     }
     total
@@ -385,9 +399,13 @@ struct PrefsWire<'a>(&'a ModelPrefs);
 impl Serialize for PrefsWire<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         // Destructure exhaustively so adding a field to `ModelPrefs` updates this serializer.
-        let ModelPrefs { favorites, recent, user, variants, speeds, write: _ } = self.0;
+        let ModelPrefs { favorites, recent, user, variants, speeds, family_models, write: _ } = self.0;
         let has_speed = speeds.keys().any(|k| k.contains(':'));
-        let mut s = serializer.serialize_struct("ModelPrefs", if has_speed { 5 } else { 4 })?;
+        let fields = 4 + usize::from(has_speed) + usize::from(!family_models.is_empty());
+        let mut s = serializer.serialize_struct("ModelPrefs", fields)?;
+        if !family_models.is_empty() {
+            s.serialize_field("familyModels", family_models)?;
+        }
         s.serialize_field("favorite", &RefListWire(favorites))?;
         s.serialize_field("recent", &RefListWire(recent))?;
         s.serialize_field("user", &UserListWire(user))?;

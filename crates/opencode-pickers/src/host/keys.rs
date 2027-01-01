@@ -111,12 +111,13 @@ fn picker_keys_ops(s: &mut dyn ops::HostOps, ev: &KeyEvent, tx: &mut Tx) -> bool
         if open == Kind::Model && s.header_menu_key(ev, tx) { return true; }
         let in_drawer = open == Kind::Model && s.picker_uses_drawer(Kind::Model);
         // The narrow/mobile drawer never renders the effort flyout.
-        if open == Kind::Model && !in_drawer && flyout_key(s, ev, tx) { return true; }
+        let flyout = open == Kind::Model && !in_drawer && !s.pickers().choosing_version();
+        if flyout && flyout_key(s, ev, tx) { return true; }
         let is_space = matches!(&ev.key, Key::Text(t) if t == " ") && ev.mods == Default::default();
         match nav_tx(ev, tx) {
             Some(Nav::Close) => s.close_picker_with(menu::CloseReason::Escape, tx),
             // In the model dialog Tab moves on to Connect and Manage, as Desktop's does.
-            Some(Nav::Leave) if open == Kind::Model => return false,
+            Some(Nav::Leave) if open == Kind::Model && !s.pickers().choosing_version() => return false,
             Some(Nav::Leave) => s.close_picker_with(menu::CloseReason::Tab, tx),
             Some(Nav::Step(step)) => {
                 if s.pickers().search.is_composing() || s.pickers().hover.is_composing() { return false; }
@@ -135,7 +136,7 @@ fn picker_keys_ops(s: &mut dyn ops::HostOps, ev: &KeyEvent, tx: &mut Tx) -> bool
                             let active = s.picker_active();
                             let at = visible.iter().position(|k| Some(*k) == active.as_deref());
                             let key = visible[cycle(visible.len(), at, step)].to_owned();
-                            if !in_drawer {
+                            if flyout {
                                 s.flyout_event(hover::machine::Event::Highlight { id: &key, option: None }, tx);
                             }
                             s.pickers_mut().hover.navigated = true;
@@ -169,7 +170,7 @@ fn picker_keys_ops(s: &mut dyn ops::HostOps, ev: &KeyEvent, tx: &mut Tx) -> bool
             // As in Desktop's list: ← → change the lit model's effort, or while searching edit
             // the query until the arrows have moved through the results (`select-dialog.tsx:897-908`).
             None if matches!(ev.key, Key::Left | Key::Right) && ev.mods == Default::default()
-                && open == Kind::Model && !in_drawer && (s.pickers().search.text.is_empty() || s.pickers().hover.navigated) => {
+                && flyout && (s.pickers().search.text.is_empty() || s.pickers().hover.navigated) => {
                 let Some(key) = s.picker_active() else { return false };
                 // Right to left, ← is forward (`select-dialog.tsx:904`).
                 let step = match (ev.key == Key::Right, opencode_i18n::direction()) {

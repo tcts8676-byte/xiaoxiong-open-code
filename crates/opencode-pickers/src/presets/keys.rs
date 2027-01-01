@@ -4,8 +4,8 @@
 use rune::{Key, KeyEvent, KeyPlatform, Tx};
 
 use super::actions::ops;
-use super::ordered_speeds;
 use super::state::{SpeedEvent, SpeedMenu};
+use super::{effort_scale, ordered_speeds, step_effort};
 use crate::{PickerHost, Pickers, menu};
 
 /// Whether the platform's primary shortcut modifier is held without the other primary/meta key:
@@ -59,6 +59,7 @@ enum KeyAction {
     MoveHighlight(i32),
     PickActive,
     NextProvider,
+    StepEffort(i32),
 }
 
 #[inline(never)]
@@ -128,6 +129,19 @@ fn classify_key(pk: &Pickers, ev: &KeyEvent, tx: &Tx) -> KeyAction {
         } else {
             KeyAction::Consume
         };
+    }
+
+    // Left/Right step effort when the search caret is at the edge it points toward (RTL-aware).
+    let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
+    let up = if rtl { Key::Left } else { Key::Right };
+    let down = if rtl { Key::Right } else { Key::Left };
+    if ev.key == up || ev.key == down {
+        let len = pk.search.text.len();
+        let at_end = pk.search.anchor == len && pk.search.focus == len;
+        let at_start = pk.search.anchor == 0 && pk.search.focus == 0;
+        if (ev.key == up && at_end) || (ev.key == down && at_start) {
+            return KeyAction::StepEffort(if ev.key == up { 1 } else { -1 });
+        }
     }
 
     // Holding Backspace to clear search must stop at the empty field.
@@ -228,7 +242,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         KeyAction::ToggleFavorite => {
-            if let Some(id) = ops::active_row(s).map(|r| r.id) {
+            if let Some(id) = ops::active_row(s).filter(|r| !r.is_catalog_row()).map(|r| r.id) {
                 ops::toggle_favorite_row(s, &id, tx);
             }
             true
@@ -260,6 +274,7 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         KeyAction::PickActive => {
+            if ops::toggle_active_heading(s, tx) { return true; }
             let preset = if s.pickers().search.preedit().is_none() {
                 ops::active_row(s).map(|r| r.preset)
             } else {
@@ -273,6 +288,26 @@ fn handle_ops(s: &mut dyn ops::PresetOps, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         KeyAction::NextProvider => {
             ops::next_provider(s);
+            true
+        }
+        KeyAction::StepEffort(delta) => {
+            if delta > 0 && ops::toggle_active_heading(s, tx) { return true; }
+            if delta < 0 && s.pickers().search.text.is_empty()
+                && let super::list::Disclosure::Open(id) = &s.pickers().preset_menu.disclosure
+                && (s.pickers().preset_menu.active == *id || s.pickers().preset_menu.active.starts_with(super::list::CATALOG))
+            {
+                let key = id.clone();
+                ops::toggle_section(s, &key, tx);
+                return true;
+            }
+            let stepped = ops::active_row(s).filter(|r| !r.is_catalog_row()).and_then(|row| {
+                let scale = effort_scale(row.model.effort_levels());
+                let current = row.preset.variant.as_deref();
+                step_effort(&scale, current, delta).filter(|v| Some(v.as_str()) != current)
+            });
+            if let Some(next) = stepped {
+                ops::set_effort(s, next, false);
+            }
             true
         }
     }

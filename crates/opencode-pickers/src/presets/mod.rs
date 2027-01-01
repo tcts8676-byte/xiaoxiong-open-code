@@ -3,7 +3,7 @@
 
 pub mod actions;
 pub mod details;
-mod free;
+pub(crate) mod free;
 pub mod keys;
 pub mod list;
 mod reorder;

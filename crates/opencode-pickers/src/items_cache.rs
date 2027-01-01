@@ -150,10 +150,9 @@ impl ModelItemsStamp {
 struct CachedModelItems {
     stamp: ModelItemsStamp,
     query: String,
-    provider_filter: Option<String>,
+    provider_filter: Option<crate::ProviderFilter>,
     current_provider: String,
     current_id: String,
-    in_drawer: bool,
     items: PickerItems,
 }
 
@@ -171,19 +170,17 @@ impl ModelItemsCache {
         &self,
         stamp: &ModelItemsStamp,
         query: &str,
-        provider_filter: Option<&str>,
+        provider_filter: Option<&crate::ProviderFilter>,
         current_provider: &str,
         current_id: &str,
-        in_drawer: bool,
     ) -> Option<PickerItems> {
         let borrow = self.0.borrow();
         let entry = borrow.as_ref()?;
         if entry.stamp == *stamp
             && entry.query == query
-            && entry.provider_filter.as_deref() == provider_filter
+            && entry.provider_filter.as_ref() == provider_filter
             && entry.current_provider == current_provider
             && entry.current_id == current_id
-            && entry.in_drawer == in_drawer
         {
             Some(entry.items.clone())
         } else {
@@ -191,15 +188,13 @@ impl ModelItemsCache {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn store(
         &self,
         stamp: ModelItemsStamp,
         query: &str,
-        provider_filter: Option<&str>,
+        provider_filter: Option<&crate::ProviderFilter>,
         current_provider: &str,
         current_id: &str,
-        in_drawer: bool,
         items: PickerItems,
     ) {
         let mut borrow = self.0.borrow_mut();
@@ -207,20 +202,18 @@ impl ModelItemsCache {
             Some(entry) => {
                 entry.stamp = stamp;
                 query.clone_into(&mut entry.query);
-                entry.provider_filter = provider_filter.map(str::to_owned);
+                entry.provider_filter = provider_filter.cloned();
                 current_provider.clone_into(&mut entry.current_provider);
                 current_id.clone_into(&mut entry.current_id);
-                entry.in_drawer = in_drawer;
                 entry.items = items;
             }
             None => {
                 *borrow = Some(CachedModelItems {
                     stamp,
                     query: query.to_owned(),
-                    provider_filter: provider_filter.map(str::to_owned),
+                    provider_filter: provider_filter.cloned(),
                     current_provider: current_provider.to_owned(),
                     current_id: current_id.to_owned(),
-                    in_drawer,
                     items,
                 });
             }
@@ -230,13 +223,11 @@ impl ModelItemsCache {
 
 impl Pickers {
     /// Returns the cached ranked/grouped model list when every catalog, preference, search query,
-    /// active model, drawer mode, and locale input matches; otherwise builds via `build` and
-    /// caches the result.
+    /// active model, and locale input matches; otherwise builds via `build` and caches the result.
     pub(crate) fn cached_model_items(
         &self,
         current_provider: &str,
         current_id: &str,
-        in_drawer: bool,
         build: impl FnOnce() -> Vec<Item>,
     ) -> PickerItems {
         // Subscribe the enclosing `rune::region` to all three cells even on a cache hit.
@@ -244,12 +235,12 @@ impl Pickers {
         let state = &*self.state;
         let query = self.search.text.as_str();
         let stamp = ModelItemsStamp::capture(self, cat, state);
-        let provider_filter = state.provider_filter.as_deref();
-        if let Some(hit) = state.items_cache.get(&stamp, query, provider_filter, current_provider, current_id, in_drawer) {
+        let provider_filter = state.provider_filter.as_ref();
+        if let Some(hit) = state.items_cache.get(&stamp, query, provider_filter, current_provider, current_id) {
             return hit;
         }
         let built = PickerItems::from_vec(build());
-        state.items_cache.store(stamp, query, provider_filter, current_provider, current_id, in_drawer, built.clone());
+        state.items_cache.store(stamp, query, provider_filter, current_provider, current_id, built.clone());
         built
     }
 
@@ -270,7 +261,7 @@ impl Pickers {
         let mut total = s
             .provider_filter
             .as_ref()
-            .map_or(0, String::capacity)
+            .map_or(0, crate::ProviderFilter::bytes)
             .saturating_add(Tracked::untracked(&self.search).text.capacity())
             .saturating_add(s.selections.estimated_bytes())
             .saturating_add(s.prefs.estimated_bytes())
@@ -336,7 +327,7 @@ impl Pickers {
         {
             total = total
                 .saturating_add(entry.query.capacity())
-                .saturating_add(entry.provider_filter.as_ref().map_or(0, String::capacity))
+                .saturating_add(entry.provider_filter.as_ref().map_or(0, crate::ProviderFilter::bytes))
                 .saturating_add(entry.current_provider.capacity())
                 .saturating_add(entry.current_id.capacity())
                 .saturating_add(entry.items.len().saturating_mul(size_of::<Item>()));

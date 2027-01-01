@@ -17,6 +17,7 @@ mod chrome;
 pub mod dialog;
 pub mod drawer;
 pub mod effort;
+mod family;
 pub mod flyout;
 pub mod go_badge;
 pub mod go_meter;
@@ -53,6 +54,7 @@ pub use effort::Effort;
 pub use flyout::EffortFlyout;
 pub use go_meter::{GoMeterStatus, GoRow, GoUsage, GoWindow, GoWindowKind};
 pub use host::PickerHost;
+pub use family::ProviderFilter;
 pub use hover::ModelHover;
 pub use items_cache::{PickerItems, PickerItemsIntoIter};
 pub use prefs::ModelPrefs;
@@ -189,7 +191,7 @@ pub struct PickersState {
     pub menu: menu::State,
     /// Optional provider id restricting the open model dialog (`DialogSelectModel provider="..."`,
     /// `opencode#69823`). Cleared on close and normal opens.
-    pub provider_filter: Option<String>,
+    pub provider_filter: Option<ProviderFilter>,
     pub(crate) active: Highlight,
     /// Picks by session id ("draft" for a new session), until the server runs with them.
     pub selections: Selections,
@@ -288,6 +290,10 @@ fn wall_ms() -> i64 {
 }
 
 impl Pickers {
+    pub(crate) fn choosing_version(&self) -> bool {
+        matches!(self.provider_filter, Some(ProviderFilter::Family { .. }))
+    }
+
     /// Reads the server-scoped catalog without subscribing the enclosing `rune::region`.
     #[inline]
     pub fn catalog_untracked(&self) -> &PickerCatalog {

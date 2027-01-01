@@ -7,7 +7,7 @@ use super::{Payer, payer_of};
 use crate::Pickers;
 
 /// Whether `text` contains `"free"` as an ASCII case-insensitive standalone word.
-pub(super) fn has_free_word(text: &str) -> bool {
+pub(crate) fn has_free_word(text: &str) -> bool {
     text.as_bytes()
         .split(|b| !b.is_ascii_alphanumeric())
         .any(|word| word.eq_ignore_ascii_case(b"free"))

@@ -53,11 +53,15 @@ thread_local! {
 
 impl ToolbarModelMeta {
     fn resolve(s: &App) -> Self {
-        let selected = s.selection();
+        let mut selected = s.selection();
         let presets = s.picker_model_presets();
         let show_agent = s.picker_show_agent();
         let (has_effort, badge_stamp) = if presets {
-            (false, None)
+            let variant = opencode_pickers::view::preset_effort(&s.composer_ext.pickers, &selected.model);
+            if let Some(id) = variant && id != selected.model.variant {
+                id.clone_into(&mut selected.model.variant);
+            }
+            (variant.is_some(), None)
         } else {
             let catalog = &*s.composer_ext.pickers.catalog;
             let provider = selected.model.provider.as_str();
@@ -99,7 +103,7 @@ impl ToolbarModelMeta {
         let _ = (&*s.composer_ext.pickers.catalog, &*s.diag.knobs);
         self.measured.get_or_init(|| {
             let model = &self.selected.model;
-            let default_effort = model.variant.is_empty() || model.variant == "default";
+            let default_effort = !self.presets && model::is_default_effort(&model.variant);
             let effort_w = self.has_effort.then(|| {
                 let effort: Cow<'static, str> = if model::is_default_effort(&model.variant) {
                     Cow::Borrowed(t!("common.default"))
@@ -109,14 +113,17 @@ impl ToolbarModelMeta {
                 narrow::text_w(effort.as_ref(), UI)
             });
             let agent = self.show_agent.then(|| model::capitalize(&self.selected.agent));
-            let model_name = s.composer_ext.pickers.model_name(model);
-            let provider = if self.presets {
-                None
-            } else {
-                opencode_pickers::presets::view::composer_provider(&s.composer_ext.pickers, model).map(str::to_owned)
-            };
+            let model_name = if self.presets {
+                opencode_pickers::view::version_name(&s.composer_ext.pickers, model).unwrap_or_default()
+            } else { s.composer_ext.pickers.model_name(model) };
+            let provider = opencode_pickers::presets::view::composer_provider(&s.composer_ext.pickers, model).map(str::to_owned);
             let model_w = if self.presets {
-                opencode_pickers::presets::view::trigger_label_w(s, |w| narrow::text_w(w, UI))
+                let family = opencode_pickers::presets::view::trigger_label_w(s, |w| narrow::text_w(w, UI));
+                if model_name.is_empty() { family } else {
+                    let version = narrow::text_w(&model_name, UI);
+                    // The second ghost button has its own padding, chevron and 2 pt gap.
+                    [family[0] + version + 24.0, family[1] + version + 40.0]
+                }
             } else {
                 opencode_pickers::view::model_label_w(
                     &s.diag.knobs,
@@ -263,6 +270,19 @@ fn resolve_badge(
     }
 }
 
+pub(in crate::shell::view) fn effort_row(s: &App, p: &Pal, max_width: f32) -> Option<El> {
+    if !s.picker_model_presets() || s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() { return None; }
+    let composer_w = rune::memo::layout_with("composer", |r| r[2])
+        .unwrap_or(max_width);
+    let slider_w = (composer_w * 0.30).clamp(112.0, 260.0);
+    let model = s.selection().model;
+    let control = opencode_pickers::view::effort_slider_width::<App>(
+        &s.composer_ext.pickers, p, &model, slider_w,
+    )?;
+    Some(row().key("composer-effort-outside").w_full().max_w(max_width)
+        .justify_end().mb(8.0).child(control))
+}
+
 /// Builds the leading toolbar items and `room` spacer. In a narrow window its pickers fold, a step
 /// at a time (`narrow::Toolbar`), so Send never clips (p263).
 fn items_inner(
@@ -280,7 +300,7 @@ fn items_inner(
     let dictating = crate::dictation::is_active(s) || crate::dictation::has_error(s);
     let shell_w = shell_exit_w(s);
     let fold_with = |effort_w: Option<f32>| {
-        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
+        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, meta.presets && !m.model_name.is_empty(), has_mic, dictating)
     };
     let fold = fold_with(m.effort_w.filter(|_| !m.default_effort));
     let effort_shows =
@@ -294,7 +314,13 @@ fn items_inner(
     let mut out = vec![crate::add_menu::trigger(s, p)];
     out.extend(agent.map(hidden));
     if meta.presets {
-        out.push(hidden(opencode_pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));
+        let compact = !fold.model_whole && !m.model_name.is_empty();
+        let family = opencode_pickers::presets::view::toolbar_trigger(s, p, fold.chevrons, compact);
+        out.push(hidden(if compact { family } else { family.shrink().min_w(0.0) }));
+        if !m.model_name.is_empty() {
+            let version = opencode_pickers::view::version_trigger(s, p, &m.model_name, fold.chevrons, compact);
+            out.push(hidden(version.shrink().min_w(0.0)));
+        }
     } else {
         out.push(hidden(
             opencode_pickers::view::model_trigger(
@@ -309,9 +335,11 @@ fn items_inner(
             .shrink()
             .min_w(0.0),
         ));
-        if effort_shows {
-            out.push(hidden(opencode_pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
-        }
+    }
+    if effort_shows {
+        out.push(hidden(opencode_pickers::view::effort_trigger(s, p, &model.variant, fold.chevrons)));
+    }
+    if !meta.presets {
         if let Some(sp) = opencode_pickers::view::speed_trigger(s, p, fold.chevrons) {
             out.push(hidden(sp));
         }
@@ -360,7 +388,7 @@ fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) 
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
     let eff = m.effort_w.filter(|_| !m.default_effort);
-    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
+    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, meta.presets && !m.model_name.is_empty(), true, dictating)
 }
 
 fn shell_exit_w(s: &App) -> Option<f32> {
@@ -381,6 +409,7 @@ fn folds(
     model_w: [f32; 2],
     badge_w: f32,
     effort_w: Option<f32>,
+    split_model: bool,
     mic: bool,
     dictating: bool,
 ) -> narrow::Toolbar {
@@ -408,7 +437,8 @@ fn folds(
             _ => {}
         }
         let whole = chip(model_w[usize::from(picker_chev)], picker_chev);
-        push(if t.model_whole { whole } else { whole.min(narrow::MODEL_FLOOR) });
+        let floor = if split_model { 2.0 * narrow::MODEL_FLOOR } else { narrow::MODEL_FLOOR };
+        push(if t.model_whole { whole } else { whole.min(floor) });
         if let Some(w) = effort_w.filter(|_| t.effort) {
             push(chip(w, picker_chev));
         }

@@ -10,8 +10,41 @@ pub use opencode_feature_updater::{
     BuildInfo, DiagnosticSnapshot, Polled, StateView, Updater, UpdaterConfig, UpdaterHost,
     arm_relaunch_on_quit, diagnostic_snapshot, finish_quit, flush_quit_timing, handoff_quit,
     installs_on_quit, mark_quit_timing, mark_quit_timing_once, poll, poll_owed,
-    read_store_diagnostic_with, shared_enabled, supports_install_on_quit, wake_seq,
+    read_store_diagnostic_with, supports_install_on_quit, wake_seq,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+fn xiao_build() -> bool {
+    cfg!(target_os = "macos") && option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.labubu.xiaoxiong.opencode")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn xiao_helper() -> Option<std::path::PathBuf> {
+    if !xiao_build() || opencode_feature_updater::is_suppressed() { return None; }
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.parent()?.join("Resources/update.sh");
+    path.is_file().then_some(path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn shared_enabled() -> bool {
+    if xiao_build() { xiao_helper().is_some() } else { opencode_feature_updater::shared_enabled() }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn xiao_check(manual: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    let Some(helper) = xiao_helper() else { return };
+    if ACTIVE.swap(true, Ordering::AcqRel) { return; }
+    std::thread::spawn(move || {
+        let result = std::process::Command::new("/bin/bash").arg(helper)
+            .arg(if manual { "manual" } else { "auto" }).arg(std::process::id().to_string())
+            .stdin(std::process::Stdio::null()).status();
+        if !matches!(result, Ok(status) if status.success()) { eprintln!("Xiao update check failed"); }
+        ACTIVE.store(false, Ordering::Release);
+    });
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
@@ -113,6 +146,13 @@ fn state_from_view(view: StateView) -> UpdaterState {
 /// Where the updater stands, as a typed contract `UpdaterState` (`None` when unavailable).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn state_record(s: &App) -> Option<UpdaterState> {
+    if xiao_build() {
+        return Some(UpdaterState {
+            phase: if shared_enabled() { UpdaterPhase::Idle } else { UpdaterPhase::Disabled },
+            version: None, progress: None, notes: None, error: None, stage: None,
+            bytes_downloaded: None, total_bytes: None, staging_version: None, supports_install_on_quit: false,
+        });
+    }
     opencode_feature_updater::state_view(s).map(state_from_view)
 }
 
@@ -125,6 +165,11 @@ pub fn state_data(s: &App) -> Data {
 /// `Updater:CheckAsync()`: checks now and completes `done` with the `UpdaterState` record.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn check_async(s: &App, done: TypedCompleter<UpdaterState>) {
+    if xiao_build() {
+        xiao_check(true);
+        done.resolve(state_record(s).unwrap());
+        return;
+    }
     opencode_feature_updater::check_with(s, move |view| match view {
         Some(v) => done.resolve(state_from_view(v)),
         // Preserve legacy `null` settlement if `features/updater` drops a waiting check ticket.
@@ -162,6 +207,8 @@ impl Drop for DialogGuard {
 /// window showing (macOS keeps running after the last one closes), the outcome is a native OS
 /// dialog, as official reports it (`packages/gui-plugins/src/updater/main.ts:69-128`).
 pub fn check_with_dialog(s: &mut App) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if xiao_build() { xiao_check(true); return; }
     #[cfg(not(target_arch = "wasm32"))]
     {
         use std::sync::atomic::Ordering;
@@ -326,6 +373,19 @@ pub(crate) fn sync_install_on_quit_pref() {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_if_packaged(s: &mut App) {
     sync_auto_check_pref();
+    if xiao_build() {
+        static START: std::sync::Once = std::sync::Once::new();
+        if shared_enabled() {
+            START.call_once(|| { std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                loop {
+                    if opencode_feature_updater::auto_check_enabled() { xiao_check(false); }
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }); });
+        }
+        return;
+    }
     sync_install_on_quit_pref();
     opencode_feature_updater::start_if_packaged(s);
 }

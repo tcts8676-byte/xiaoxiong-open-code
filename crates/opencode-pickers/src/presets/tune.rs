@@ -95,7 +95,7 @@ fn tune_bar_frame(p: &Pal, buttons: Vec<El>, speed: Option<El>) -> El {
 }
 
 pub(super) fn tune_bar<S: PickerHost>(s: &S, p: &Pal, row_item: &Row<'_>, offered: &[Speed], menu_w: f32) -> El {
-    let levels = effort_scale(row_item.model.effort_levels());
+    let levels = if row_item.is_catalog_row() { Vec::new() } else { effort_scale(row_item.model.effort_levels()) };
     let crowded = levels.len() > 6 || (menu_w < 350.0 && levels.len() > 4);
     let mut buttons = Vec::with_capacity(levels.len());
     for level in levels {

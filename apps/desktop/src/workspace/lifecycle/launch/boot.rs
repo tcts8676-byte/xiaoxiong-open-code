@@ -187,6 +187,10 @@ pub fn apply_app_icon() {
     if !crate::headless() {
         let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/icon.icns"))).is_some_and(|icon| icon.is_file());
         if !bundled {
+            if option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.labubu.xiaoxiong.opencode") {
+                rune::set_app_icon(include_bytes!("../../../../assets/xiaoxiong.png")).ok();
+                return;
+            }
             // Keep `.icns` as `const` so only the 512×512 `ic09` PNG (with Dock inset/shadow) ships.
             const ICNS: &[u8] = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
                 Some(ch) if matches!(ch.as_bytes(), b"stable") => include_bytes!("../../../../assets/icon-prod/icon.icns"),

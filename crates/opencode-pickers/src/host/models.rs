@@ -46,8 +46,29 @@ pub(super) fn model_items(pk: &Pickers, current: &str, in_drawer: bool) -> Vec<I
         workspace: None,
     };
     let current = &pk.standard_key(current);
-    let provider_filter = pk.provider_filter.as_deref();
-    let matches_provider = |m: &Model| provider_filter.is_none_or(|p| m.provider() == p);
+    let filter = match &pk.provider_filter {
+        Some(crate::ProviderFilter::Family { provider, label }) => {
+            // A flat list includes older releases hidden by the catalog's recency cutoff,
+            // but respects explicit choices in Manage models. No aliases move to Recent.
+            let query = pk.search.text.trim();
+            let search = (!query.is_empty()).then(|| search::Query::new(query));
+            let mut versions: Vec<_> = pk.catalog.models.iter()
+                .filter(|m| m.provider() == provider && !m.is_speed() && pk.prefs.visibility(&m.key) != Some(false))
+                .filter(|m| crate::family::label(pk, m).eq_ignore_ascii_case(label))
+                .filter_map(|m| {
+                    let score = match &search {
+                        Some(q) => q.score(&[&m.name, m.id()])?,
+                        None => 0,
+                    };
+                    Some((score, m))
+                }).collect();
+            versions.sort_unstable_by(|(sa, a), (sb, b)| sb.cmp(sa).then_with(|| crate::family::highest_first(a, b)));
+            return versions.into_iter().map(|(_, m)| item(m, provider, label, false)).collect();
+        }
+        Some(crate::ProviderFilter::Provider(id)) => Some(id.as_str()),
+        None => None,
+    };
+    let matches_provider = |m: &Model| filter.is_none_or(|p| m.provider() == p);
     let searching = !pk.search.text.trim().is_empty();
     let (favorites, recent, raw_groups) = if searching {
         let query = search::Query::new(&pk.search.text);

@@ -708,6 +708,11 @@ pub(super) fn resolve_packages(
         let entry = &pkg.entry;
         let raw_id = found.manifest.id.as_str();
         let is_builtin = raw_id == "opencode" || (env.is_builtin_id)(raw_id);
+        // The shared service can also advertise the original desktop extension.
+        // Keep its server and TUI parts intact; only the bundled GUI runs here.
+        if is_builtin && raw_id == "tokens-out-speed" && found.error.is_none() {
+            continue;
+        }
 
         let (plugin_id, manifest, error, hash) = if let Some(ref read_err) = found.error {
             let cid = alloc_refusal_id(

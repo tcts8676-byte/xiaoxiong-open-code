@@ -101,12 +101,11 @@ pub(in super::super) fn active_row(s: &dyn PresetOps) -> Option<Row<'_>> {
     active_row_in(&list, &s.pickers().preset_menu.active).cloned()
 }
 
-fn pick_initial_active(cur: Option<&Preset>, list: &[Row<'_>]) -> String {
-    list.iter()
-        .find(|r| same_preset(Some(&r.preset), cur))
-        .or_else(|| list.iter().find(|r| r.kind == RowKind::Model))
-        .map(|r| r.id.clone())
-        .unwrap_or_default()
+fn first_heading(s: &dyn PresetOps) -> String {
+    entries(s).into_iter().find_map(|e| match e {
+        Entry::Section { heading, .. } => Some(super::super::view::heading_key(heading)),
+        _ => None,
+    }).unwrap_or_default()
 }
 
 #[inline(never)]
@@ -119,13 +118,29 @@ pub(super) fn init_open(s: &mut dyn PresetOps) {
     super::super::details::dismiss(s.pickers_mut());
     let recent = s.recent_at_open();
     s.pickers_mut().preset_menu.recent = recent;
-    let start = {
-        let ro: &dyn PresetOps = s;
-        let cur = current_preset(ro);
-        let list = rows(ro);
-        pick_initial_active(cur.as_ref(), &list)
-    };
+    let start = first_heading(s);
     s.pickers_mut().preset_menu.active = start;
+}
+
+pub(in super::super) fn toggle_section(s: &mut dyn PresetOps, key: &str, tx: &mut Tx) {
+    let pk = s.pickers_mut();
+    if !pk.search.text.trim().is_empty() { return; }
+    super::super::details::dismiss(pk);
+    pk.preset_menu.disclosure.step(key);
+    let next = rows(s).into_iter().next().map_or_else(|| key.to_owned(), |r| r.id);
+    highlight_row(s.pickers_mut(), next, tx);
+    tx.instant();
+}
+
+pub(in super::super) fn toggle_active_heading(s: &mut dyn PresetOps, tx: &mut Tx) -> bool {
+    let pk = s.pickers();
+    if !pk.search.text.trim().is_empty() { return false; }
+    let key = &pk.preset_menu.active;
+    if key.is_empty() && active_row(s).is_some() { return false; }
+    let key = if key.is_empty() { first_heading(s) } else { key.clone() };
+    if !key.starts_with("preset-") { return false; }
+    toggle_section(s, &key, tx);
+    true
 }
 
 fn prepare_apply_preset(pk: &mut Pickers, preset: &Preset, selected: &mut Selection) -> bool {
@@ -193,6 +208,23 @@ fn step_highlight_id(list: &[Row<'_>], cur_id: Option<&str>, delta: i32) -> Opti
 
 #[inline(never)]
 pub(in super::super) fn move_highlight(s: &mut dyn PresetOps, delta: i32, tx: &mut Tx) {
+    if s.pickers().search.text.trim().is_empty() {
+        let mut ids = Vec::new();
+        for entry in entries(s) {
+            if let Entry::Section { heading, rows, .. } = entry {
+                ids.push(super::super::view::heading_key(heading));
+                ids.extend(rows.into_iter().map(|r| r.id));
+            }
+        }
+        let active = &s.pickers().preset_menu.active;
+        let at = ids.iter().position(|id| id == active)
+            .or_else(|| ids.iter().position(|id| !id.starts_with("preset-"))).unwrap_or(0);
+        let next = at.saturating_add_signed(delta as isize).min(ids.len().saturating_sub(1));
+        if let Some(id) = ids.get_mut(next) {
+            highlight_row(s.pickers_mut(), std::mem::take(id), tx);
+        }
+        return;
+    }
     let next_id = {
         let ro: &dyn PresetOps = s;
         let list = rows(ro);
@@ -551,4 +583,7 @@ pub(super) fn choose_row(s: &mut dyn PresetOps, row_id: &str, tx: &mut Tx) {
         pm.speed_menu.step(SpeedEvent::Close);
     }
     apply_preset(s, &plan.2);
+    if row_id.starts_with(CATALOG) {
+        s.close_picker_with(menu::CloseReason::Picked, tx);
+    }
 }

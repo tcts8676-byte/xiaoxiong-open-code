@@ -117,6 +117,21 @@ fn preset_row_inner(
     mark: Option<Range<usize>>,
     hooks: &PresetRowHooks<'_>,
 ) -> El {
+    if d.r.is_catalog_row() {
+        let label = crate::family::label(pk, d.r.model);
+        let mut line = row().w_full().h(ROW_H).pl(28.0).pr(12.0).gap(8.0).center_y().radius(5.0)
+            .role("option").label(label.to_owned()).checked(d.is_cur).position_in_set(d.pos, d.total)
+            .preserve_focus_on_press(true).hover(p.hover)
+            .child(maker_icon(p, pk, d.r.model))
+            .child(text(label.to_owned()).font(ROW_TEXT).color(p.text).truncate_fade().grow(1.0).min_w(0.0));
+        if d.is_active { line = line.fill(p.pressed); }
+        if let Some(number) = d.number {
+            line = line.child(text(keys_label(&[mod_label(), &number.to_string()])).font(KEY_SLOT).color(p.muted));
+        } else if d.is_cur {
+            line = line.child(icon(&rune_theme_opencode::icons::CHECK, 14.0).color(p.icon));
+        }
+        return (hooks.wire_row)(line, d.r.id.clone());
+    }
     let is_preset = matches!(d.r.kind, RowKind::Preset(_));
     let name_el = matched_name(p, offer_name(&d.r.model.name, d.offer), mark);
     // Share the remaining width between model and provider after the fixed controls.
@@ -297,12 +312,22 @@ pub(super) fn memo_preset_row<S: PickerHost>(p: &Pal, pk: &Pickers, data: Preset
             let wire_row = |line: El, row_id: String| {
                 let pointed = Rc::<str>::from(row_id.as_str());
                 let left = Rc::clone(&pointed);
+                let family = data.r.is_catalog_row();
                 line.on_press(move |s: &mut S, tx: &mut Tx| {
                     tx.instant();
                     choose_row(s, &row_id, tx);
                 })
                 .on_pointer_move_local(move |s: &mut S, at: PointerEvent, tx: &mut Tx| {
-                    details::row_pointed(s, &pointed, [at.window_x, at.window_y], tx);
+                    if family {
+                        let pm = &s.pickers().preset_menu;
+                        let pos = [at.window_x, at.window_y];
+                        if pm.pointer.replace(Some(pos)).is_some_and(|prev| prev != pos) && pm.active != pointed.as_ref() {
+                            s.pickers_mut().preset_menu.active = pointed.to_string();
+                            tx.instant();
+                        } else { tx.live_only(); }
+                    } else {
+                        details::row_pointed(s, &pointed, [at.window_x, at.window_y], tx);
+                    }
                 })
                 .on_hover_change(move |s: &mut S, inside, tx: &mut Tx| {
                     if inside {

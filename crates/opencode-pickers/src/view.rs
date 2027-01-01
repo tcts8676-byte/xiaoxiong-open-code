@@ -15,6 +15,8 @@ use rune_theme_opencode::icons as ic;
 
 use super::provider_box::Look;
 use super::{ADD_PROJECT_KEY, Item, Kind, PickerHost, Pickers};
+mod versions;
+pub use versions::{effort_slider_width, preset_effort, version_name, version_trigger};
 
 /// The open picker over everything: the model dialog, or a menu over a scrim that closes it.
 pub fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
@@ -508,6 +510,12 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
                 .shrink()
                 .min_w(0.0),
         );
+        if let Some(name) = version_name(s.pickers(), &model) {
+            out.push(version_trigger(s, p, &name, true, false).shrink().min_w(0.0));
+        }
+        if let Some(variant) = preset_effort(s.pickers(), &model) {
+            out.push(effort_trigger(s, p, variant, true));
+        }
     } else {
         let name = s.pickers().model_name(&model);
         let provider = super::presets::view::composer_provider(s.pickers(), &model);
@@ -573,7 +581,7 @@ pub fn effort_trigger<S: PickerHost>(s: &S, p: &Pal, variant: &str, chevron: boo
         Cow::Owned(effort_label(variant))
     };
     let button = trigger(s, p, Kind::Effort, &label, p.muted, chevron);
-    let shown = opencode_ui::style::hover_none()
+    let shown = s.picker_model_presets() || opencode_ui::style::hover_none()
         || !default
         || (s.pickers().target.is_none() && s.pickers().open() == Some(Kind::Effort));
     effort_trigger_wrap(button, shown)

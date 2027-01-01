@@ -171,7 +171,7 @@ pub(super) fn row_left<S: PickerHost>(s: &mut S, id: &str, tx: &mut Tx) {
 pub(super) fn keyed(s: &mut dyn ops::PresetOps, tx: &mut Tx) {
     let pk = s.pickers();
     let active: &str = &Tracked::untracked(&pk.preset_menu).active;
-    if active.is_empty() {
+    if active.is_empty() || active.starts_with("preset-") || active.starts_with(super::list::CATALOG) {
         run(s, Event::Dismissed, tx);
         return;
     }

@@ -12,12 +12,31 @@ if [[ $VERSION != "$(cat xiao/version)" ]]; then
   timeout 300 git -c http.https://github.com/.extraheader= fetch --depth=1 --no-tags https://github.com/anomalyco/opencode.git "refs/tags/v$VERSION"
   [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$source" ]]
   tree=$(git rev-parse "$source:packages/desktop")
-  base=$(git commit-tree "$tree" -p "$base" -m "upstream: v$VERSION ($source)")
+  branch="sync/v$VERSION"
+  remote_ref="refs/remotes/origin/$branch"
+  # Reuse an earlier synthetic commit when a scheduled run already published
+  # this exact upstream tree. commit-tree otherwise creates a new SHA on every
+  # run (timestamps differ), making retries non-fast-forward.
+  if git fetch --quiet origin "refs/heads/$branch:$remote_ref" 2>/dev/null \
+    && [[ $(git rev-parse "$remote_ref^{tree}") == "$tree" ]] \
+    && [[ $(git rev-parse "$remote_ref^") == "$(git rev-parse "$base")" ]]; then
+    base=$(git rev-parse "$remote_ref")
+  else
+    base=$(git commit-tree "$tree" -p "$base" -m "upstream: v$VERSION ($source)")
+  fi
   if ! git merge --no-ff --no-commit "$base"; then
     git diff --name-only --diff-filter=U
     git merge --abort
-    git push origin "$base:refs/heads/sync/v$VERSION"
-    gh pr create --base main --head "sync/v$VERSION" --title "Resolve OpenCode v$VERSION conflicts" --body "Resolve locally, set xiao/version to $VERSION, merge without squashing, then advance upstream to $base before dispatching Release."
+    if ! git show-ref --verify --quiet "$remote_ref"; then
+      if ! git push origin "$base:refs/heads/$branch"; then
+        git fetch --quiet origin "refs/heads/$branch:$remote_ref"
+        [[ $(git rev-parse "$remote_ref^{tree}") == "$tree" ]]
+        [[ $(git rev-parse "$remote_ref^") == "$(git rev-parse origin/upstream)" ]]
+      fi
+    fi
+    if ! gh pr view "$branch" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+      gh pr create --base main --head "$branch" --title "Resolve OpenCode v$VERSION conflicts" --body "Resolve locally, set xiao/version to $VERSION, merge without squashing, then advance upstream to $base before dispatching Release."
+    fi
     exit 1
   fi
   git diff --cached --quiet -- .github xiao scripts/xiaoxiong-macos.sh || { echo 'Release infrastructure changed; review required'; exit 1; }
